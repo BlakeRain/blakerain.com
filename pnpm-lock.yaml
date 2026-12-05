@@ -39,8 +39,8 @@ importers:
         specifier: ^16.28.0
         version: 16.28.0
       terser:
-        specifier: ^5.51.1
-        version: 5.51.1
+        specifier: ^5.51.3
+        version: 5.51.3
 
 packages:
 
@@ -615,8 +615,8 @@ packages:
     engines: {node: '>=16'}
     hasBin: true
 
-  terser@5.51.1:
-    resolution: {integrity: sha512-jxJxk3OtMbMeoDTtrSezoFRPDFleMDzBl+mFj4gB04HGQUfKnIMllFV1TVhWdsj9o54AlaTvLuNP9yWHzGD1BA==}
+  terser@5.51.3:
+    resolution: {integrity: sha512-j5jPZZ6Sz0Eg2unusKhdRzUhUlHXJ3Bw2AkIXyJ6AqajWwihUlZOdJS+KSnZzmtVk6mFGdm3hHg0+M2sgyEz5Q==}
     engines: {node: '>=10'}
     hasBin: true
 
@@ -1200,7 +1200,7 @@ snapshots:
       picocolors: 1.1.1
       sax: 1.6.1
 
-  terser@5.51.1:
+  terser@5.51.3:
     dependencies:
       '@jridgewell/source-map': 0.3.11
       acorn: 8.18.0
