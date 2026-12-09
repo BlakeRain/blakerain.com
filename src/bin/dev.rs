@@ -116,11 +116,20 @@ fn default_build_mode() -> BuildMode {
 
 impl DevConfig {
     async fn load() -> anyhow::Result<Self> {
+        tracing::info!("loading configuration file");
         let source = tokio::fs::read_to_string("dev.json")
             .await
             .context("failed to read dev.json")?;
         let mut config =
             serde_json::from_str::<DevConfig>(&source).context("failed to parse dev.json")?;
+
+        if let Ok(port) = std::env::var("PORT") {
+            config.port = port
+                .parse()
+                .context("failed to parse 'PORT' environment variable")?;
+            tracing::info!(port = config.port, "overriding configured port number");
+        }
+
         config.watch.canonicalize_paths();
 
         Ok(config)
