@@ -9,6 +9,7 @@ use blakerain_com::{
     parsing::yaml::parse_yaml, templates::load_templates, tracing::setup_tracing, types::Site,
 };
 use clap::Parser;
+use minijinja::value::Serde;
 use time::OffsetDateTime;
 
 #[derive(Parser)]
@@ -84,11 +85,11 @@ fn main() -> anyhow::Result<()> {
 
     let result = template
         .render(minijinja::context! {
-            site,
-            page,
+            site => Serde(&site),
+            page => Serde(&page),
             env => minijinja::context! {
-                now => OffsetDateTime::now_utc(),
-                today => OffsetDateTime::now_utc().date(),
+                now => Serde(OffsetDateTime::now_utc()),
+                today => Serde(OffsetDateTime::now_utc().date()),
                 profile => env!("CARGO_PROFILE"),
                 version => env!("CARGO_PKG_VERSION"),
                 ..extra_env

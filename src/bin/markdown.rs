@@ -9,6 +9,7 @@ use blakerain_com::{
     types::{Page, PageMetadata, Site},
 };
 use clap::Parser;
+use minijinja::value::Serde;
 use time::OffsetDateTime;
 
 /// Estimated reading speed used to compute a page's reading time.
@@ -90,11 +91,11 @@ fn main() -> anyhow::Result<()> {
 
     let source = template
         .render(minijinja::context! {
-            page,
-            site,
+            page => Serde(&page),
+            site => Serde(&site),
             env => minijinja::context! {
-                now => OffsetDateTime::now_utc(),
-                today => OffsetDateTime::now_utc().date(),
+                now => Serde(OffsetDateTime::now_utc()),
+                today => Serde(OffsetDateTime::now_utc().date()),
                 profile => env!("CARGO_PROFILE"),
                 version => env!("CARGO_PKG_VERSION"),
             },

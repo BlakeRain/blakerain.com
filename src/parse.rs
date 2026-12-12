@@ -65,6 +65,16 @@ impl AttributeValue {
     }
 }
 
+impl From<AttributeValue> for minijinja::Value {
+    fn from(value: AttributeValue) -> minijinja::Value {
+        match value {
+            AttributeValue::Ident(name) => minijinja::Value::from(name),
+            AttributeValue::Number(num) => minijinja::Value::from(num),
+            AttributeValue::String(value) => minijinja::Value::from(value),
+        }
+    }
+}
+
 fn ws<'a, O, E, F>(inner: F) -> impl Parser<&'a str, Output = O, Error = E>
 where
     E: ParseError<&'a str>,

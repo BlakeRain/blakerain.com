@@ -40,7 +40,7 @@ poem-route-macro = { version = "0.1.1", registry = "blakerain" }
 version = "3.0"
 features = [
   "json",
-  "loader",
+  "serde",
   "speedups",
   "unicode",
   "urlencode"

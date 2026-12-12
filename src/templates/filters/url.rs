@@ -46,7 +46,7 @@ impl Object for Url {
 
     fn call_method(
         self: &Arc<Self>,
-        _: &State,
+        _: &mut State,
         method: &str,
         args: &[Value],
     ) -> Result<Value, Error> {

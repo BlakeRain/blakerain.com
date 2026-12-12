@@ -1,7 +1,10 @@
 use std::path::PathBuf;
 
 use anyhow::Context;
-use minijinja::{Error, ErrorKind, Value, value::Kwargs};
+use minijinja::{
+    Error, ErrorKind, Value,
+    value::{Kwargs, Serde},
+};
 
 use crate::{
     parsing::{toml::parse_toml, yaml::parse_yaml},
@@ -33,9 +36,12 @@ pub fn load_data(path: &str) -> Result<Value, Error> {
     })?;
 
     match extension {
-        "yaml" => parse_yaml(&contents).map(Value::from_serialize),
-        "toml" => parse_toml(&contents).map(Value::from_serialize),
-        "json" => serde_json::from_str::<Value>(&contents).context("failed to parse JSON"),
+        "yaml" => parse_yaml(&contents).map(Serde).map(Value::from),
+        "toml" => parse_toml(&contents).map(Serde).map(Value::from),
+        "json" => serde_json::from_str::<serde_json::Value>(&contents)
+            .map(Serde)
+            .map(Value::from)
+            .context("failed to parse JSON"),
 
         _ => {
             return Err(Error::new(
@@ -76,7 +82,7 @@ pub fn load_page(path: &str, kwargs: Kwargs) -> Result<Value, Error> {
         )
     })?;
 
-    Ok(Value::from_serialize(page))
+    Ok(Value::from(Serde(page)))
 }
 
 pub fn load_pages(path: &str, kwargs: Kwargs) -> Result<Value, Error> {
@@ -104,7 +110,7 @@ pub fn load_pages(path: &str, kwargs: Kwargs) -> Result<Value, Error> {
         )
     })?;
 
-    Ok(Value::from_serialize(pages))
+    Ok(Value::from(Serde(pages)))
 }
 
 pub fn related(
@@ -169,7 +175,7 @@ pub fn related(
         .map(|(_, _, page)| page)
         .collect::<Vec<_>>();
 
-    Ok(Value::from_serialize(related))
+    Ok(Value::from(Serde(related)))
 }
 
 pub fn list_files(path: &str) -> Result<Value, Error> {

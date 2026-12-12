@@ -6,7 +6,7 @@ use std::{
 
 use anyhow::Context;
 use base64::Engine as _;
-use minijinja::{Environment, Template, Value};
+use minijinja::{Environment, Template, Value, value::Serde};
 use pulldown_cmark::{Alignment, BlockQuoteKind, Event, HeadingLevel, LinkType, Tag, TagEnd};
 use pulldown_cmark_escape::{FmtWriter, StrWrite, escape_html, escape_html_body_text};
 use serde::{Deserialize, Serialize};
@@ -319,7 +319,7 @@ impl<'t> State<'t> {
             footnotes: HashMap::new(),
             summary_text: SummaryState::Writing(FmtWriter(String::new())),
             summary_html: None,
-            site: Value::from_serialize(site),
+            site: Value::from(Serde(site)),
             base: String::from(base),
             writer: FmtWriter(String::new()),
         })
@@ -444,8 +444,8 @@ impl<'t> State<'t> {
         template
             .render(minijinja::context! {
                 content => writer.0,
-                site => self.site,
-                ..Value::from_serialize(&context)
+                site => &self.site,
+                ..Value::from(Serde(&context))
             })
             .with_context(|| format!("failed to render template '{}'", template_path))
     }
@@ -702,8 +702,8 @@ impl<'t> State<'t> {
                 let output = template
                     .render(minijinja::context! {
                         content,
-                        site => self.site,
-                        ..Value::from_serialize(&context)
+                        site => &self.site,
+                        ..Value::from(Serde(&context))
                     })
                     .with_context(|| format!("failed to render template {template_path:?}"))?;
 
@@ -836,7 +836,8 @@ impl<'t> State<'t> {
 
                     let mut hasher = Sha256::new();
                     hasher.update(raw.as_bytes());
-                    let hash = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(hasher.finalize());
+                    let hash =
+                        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(hasher.finalize());
 
                     let light_filename = format!("pikchr_{}_{}_light.svg", hash, light_image.width);
                     let dark_filename = format!("pikchr_{}_{}_dark.svg", hash, dark_image.width);
@@ -844,25 +845,33 @@ impl<'t> State<'t> {
                     let light_url = format!("/{}/{}", self.base, light_filename);
                     let dark_url = format!("/{}/{}", self.base, dark_filename);
 
-                    let light_path = PathBuf::from("output").join(&self.base).join(&light_filename);
-                    let dark_path = PathBuf::from("output").join(&self.base).join(&dark_filename);
+                    let light_path = PathBuf::from("output")
+                        .join(&self.base)
+                        .join(&light_filename);
+                    let dark_path = PathBuf::from("output")
+                        .join(&self.base)
+                        .join(&dark_filename);
 
                     if !light_path.exists() {
                         if let Some(parent) = light_path.parent() {
-                            std::fs::create_dir_all(parent)
-                                .with_context(|| format!("failed to create output directory at {parent:?}"))?;
+                            std::fs::create_dir_all(parent).with_context(|| {
+                                format!("failed to create output directory at {parent:?}")
+                            })?;
                         }
-                        std::fs::write(&light_path, light_image.as_bytes())
-                            .with_context(|| format!("failed to write pikchr SVG to {light_path:?}"))?;
+                        std::fs::write(&light_path, light_image.as_bytes()).with_context(|| {
+                            format!("failed to write pikchr SVG to {light_path:?}")
+                        })?;
                     }
 
                     if !dark_path.exists() {
                         if let Some(parent) = dark_path.parent() {
-                            std::fs::create_dir_all(parent)
-                                .with_context(|| format!("failed to create output directory at {parent:?}"))?;
+                            std::fs::create_dir_all(parent).with_context(|| {
+                                format!("failed to create output directory at {parent:?}")
+                            })?;
                         }
-                        std::fs::write(&dark_path, dark_image.as_bytes())
-                            .with_context(|| format!("failed to write pikchr SVG to {dark_path:?}"))?;
+                        std::fs::write(&dark_path, dark_image.as_bytes()).with_context(|| {
+                            format!("failed to write pikchr SVG to {dark_path:?}")
+                        })?;
                     }
 
                     let template = self
@@ -875,9 +884,9 @@ impl<'t> State<'t> {
                             dark_url => dark_url,
                             width => light_image.width,
                             height => light_image.height,
-                            attributes => &attributes,
-                            site => self.site,
-                            ..Value::from_serialize(&info)
+                            attributes => attributes,
+                            site => &self.site,
+                            ..Value::from(Serde(&info))
                         })
                         .context("failed to render codeblock template")?;
 
@@ -909,8 +918,8 @@ impl<'t> State<'t> {
                         .render(minijinja::context! {
                             content,
                             attributes,
-                            site => self.site,
-                            ..Value::from_serialize(&info)
+                            site => &self.site,
+                            ..Value::from(Serde(&info))
                         })
                         .context("failed to render codeblock template")?;
 
@@ -1078,7 +1087,7 @@ where
         .filter(|summary| !summary.is_empty());
     let toc = state.outline.finish();
 
-    let toc_html = crate::templates::render_toc_html(templates, &Value::from_serialize(&toc))?;
+    let toc_html = crate::templates::render_toc_html(templates, &Value::from(Serde(&toc)))?;
 
     content = content.replace(TOC_MARKER, &toc_html);
     let summary_text = summary_text.map(|text| text.replace(TOC_MARKER, &toc_html));
