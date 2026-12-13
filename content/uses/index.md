@@ -18,15 +18,17 @@ organised.
 
 # Software
 
-- [1Password] - My preferred password manager.
-- [Bitwarden] - My other password manager.
+- [Absorb] - A cross platform [Audiobookshelf] client for Android and iOS
 - [Feishin] - A cross-platform desktop client for Subsonic.
 - [Firefox] - My main web browser on MacOS and Linux. Specifically I use the [developer edition].
+- [KeePassXC] - My preferred password manager.
+- [KMyMoney] - A cross-platform personal finance manager.
 - [LibreOffice] - A great open-source office suite.
 - [Navidrome] - A self-hosted music server. I use this instead of Spotify or Apple Music.
+- [Navibeat] - a native Navidrome and OpenSubsonic player for multiple platforms.
 - [NetNewsWire] - An RSS reader for iOS and macOS.
+- [Readest] - An ePUB and PDF reader.
 - [Obsidian] - Note-taking and PKM application.
-- [SearXNG] - A self-hosted search engine. Used as my default on all devices where I have a choice.
 - [Syncthing]  - For syncing files between devices.
 - [Thunderbird] - A FOSS email client.
 - [Zotero] - A tool for managing your research library.
@@ -38,7 +40,8 @@ organised.
   from Linux desktop environments. Unfortunately I'm only using this for [launching terminals] these
   days.
 - [Mona] - iOS client for [Mastodon].
-- [Raycast] - Application launcher for MacOS.
+- [PCalc] - A powerful calculator for iOS and macOS.
+- [Strongbox] - [KeePassXC] client for iOS and macOS.
 
 # Development
 
@@ -112,19 +115,26 @@ two sections: one for Chromium and one for Firefox.
 [CDN]: https://en.wikipedia.org/wiki/Content_delivery_network
 
 [1Password]: https://1password.com/
+[Absorb]: https://github.com/pounat/absorb
 [Bitwarden]: https://bitwarden.com/
 [Feishin]: https://github.com/jeffvli/feishin
 [Firefox]: https://www.firefox.com/en-GB/
 [developer edition]: https://www.firefox.com/en-GB/channel/desktop/developer/
 [Easy Move+Resize]: https://github.com/dmarcotte/easy-move-resize
 [HammerSpoon]: https://www.hammerspoon.org/
+[KeePassXC]: https://keepassxc.org/
+[KMyMoney]: https://kmymoney.org/
 [LibreOffice]: https://www.libreoffice.org/
 [Mona]: https://getmona.app/
 [Navidrome]: https://www.navidrome.org/
+[Navibeat]: https://navibeat.app/
 [NetNewsWire]: https://netnewswire.com/
 [Obsidian]: https://obsidian.md/
+[PCalc]: https://www.pcalc.com/
 [Raycast]: https://www.raycast.com/
+[Readest]: https://readest.com/
 [SearXNG]: https://github.com/searxng/searxng
+[Strongbox]: https://strongboxsafe.com/
 [Syncthing]: https://syncthing.net/
 [Thunderbird]: https://www.thunderbird.net/
 [Zotero]: https://www.zotero.org/
@@ -167,3 +177,5 @@ two sections: one for Chromium and one for Firefox.
 
 [neovim config]: https://git.blakerain.com/BlakeRain/dotfiles/src/branch/main/nvim
 [zshrc]: https://git.blakerain.com/BlakeRain/dotfiles/src/branch/main/zshrc
+
+[Audiobookshelf]: https://audiobookshelf.org/
