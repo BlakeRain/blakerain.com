@@ -9,7 +9,16 @@ sitemap:
   disable: true
 ---
 
-# 026-10-19
+# 2026-12-13
+
+Small changes to the [hosting](/hosting) and [uses](/uses) pages to add more software. I also
+modified how Markdown images are generated so they're wrapped in `<figure>` elements.
+
+# 2026-12-09
+
+Add the [Pxl Area](https://pxlarea.com/x7y50) badge to the footer.
+
+# 2026-10-19
 
 Fixed the URL for the status page after migration of resources to `greylight.systems` from
 `blacktreenetworks.com`.
