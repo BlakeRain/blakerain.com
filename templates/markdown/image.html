@@ -1,1 +1,8 @@
-<img src="{% if site.target == "rss" and dest_url is startingwith "/" %}{{ base_url(dest_url) | safe }}{% else %}{{ dest_url | safe }}{% endif %}" alt="{{ content }}" {% if title %}title="{{ title }}"{% endif %}>
+<figure>
+  <img src="{% if site.target == "rss" and dest_url is startingwith "/" %}{{ base_url(dest_url) | safe }}{% else %}{{ dest_url | safe }}{% endif %}" alt="{{ content }}" {% if title %}title="{{ title }}"{% endif %}>
+  {%- if title or content %}
+  <figcaption>
+    <p>{{ title or content }}</p>
+  </figcaption>
+  {%- endif %}
+</figure>
