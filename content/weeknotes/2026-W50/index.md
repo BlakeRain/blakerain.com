@@ -191,7 +191,7 @@ that there are private IP addresses like `192.168.100.2` recorded on public DNS:
 
 ```
 % resolvectl query -i wlo1 calibre.blakerain.com
-git.blakerain.com: 192.168.100.4               -- link: wlo1
+calibre.blakerain.com: 192.168.100.4           -- link: wlo1
 
 -- Information acquired via protocol DNS in 22.3ms.
 -- Data is authenticated: no; Data was acquired via local or encrypted transport: no
