@@ -83,6 +83,12 @@ tags:
   music:
     name: Music
     description: Posts related to music.
+  nebula:
+    name: Nebula
+    description: A peer-to-peer, layer 3, virtual network.
+  networking:
+    name: Networking
+    description: Blog posts that relate to networking.
   obsidian:
     name: Obsidian
     description: A note-taking and PKM application.
@@ -128,6 +134,9 @@ tags:
   unbound:
     name: Unbound
     description: A validating, recursive, caching DNS resolver.
+  vpn:
+    name: VPN
+    description: Virtual Private Networking
   wasm:
     name: WebAssembly
     description: A binary instruction format for a stack-based virtual machine.
