@@ -123,6 +123,11 @@ impl DevConfig {
         let mut config =
             serde_json::from_str::<DevConfig>(&source).context("failed to parse dev.json")?;
 
+        if let Ok(host) = std::env::var("HOST") {
+            config.host = host.trim().to_owned();
+            tracing::info!(host = ?config.host, "overriding configured host address");
+        }
+
         if let Ok(port) = std::env::var("PORT") {
             config.port = port
                 .parse()
