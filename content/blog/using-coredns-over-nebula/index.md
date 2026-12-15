@@ -53,7 +53,7 @@ subnet `192.168.100.0/24`, and every node on the Nebula network is assigned an I
 (there's no DHCP). The `blue` server is assigned the IP `192.168.100.4`, and `pink` is
 `192.168.100.3`.
 
-# Caddy and TLSover the VPN
+# Caddy and TLS over the VPN
 
 In order to access a service, like [Nextcloud], I visit `https://nextcloud.blakerain.com` in my
 browser, which does a DNS lookup and gets back the private address `192.168.100.4`. It opens a TLS
