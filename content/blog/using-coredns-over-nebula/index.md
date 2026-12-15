@@ -15,7 +15,7 @@ such are not publicly accessible. Instead these services can be accessed over a 
 is a rather nice mesh network from [Defined Networking].
 
 For a while now, I've been using public DNS for all my internal services. This means that the public
-DNS includes entries like `paperless.blakerain.com`, which was an `A` record that pointed to a
+DNS included entries like `paperless.blakerain.com`, which was an `A` record that pointed to a
 private IP address.
 
 I've been meaning to move away from using public DNS for internal records, and host my own DNS
@@ -27,7 +27,7 @@ The services that I run are mostly distributed over two servers that run in my h
 
 1. A [Dell PowerEdge R430] with two Intel Xeon E5-2620s, 24GiB of RAM. This server has six disks in
    a [RAID5] configuration, giving about 9.10 TiB of storage.
-2. A [Raspberry Pi 5 model B] with 8 GiB of RAM. This has two 2 [TiB NVMe SSDs] accessible over the
+2. A [Raspberry Pi 5 model B] with 8 GiB of RAM. This has two [2TiB NVMe SSDs] accessible over the
    Pi's PCI using an [NVMe Base Duo] in a [RAID0] configuration, giving 3.64 TiB of quite fast
    storage.
 
@@ -37,11 +37,11 @@ its NVMe storage. It also has the fastest backup cadence of all devices, hence w
 about using RAID0 on this device: a disk failure represents little risk.
 
 The Dell server, given the hostname `blue`, is quite a bit more powerful than the Raspberry Pi, and
-has quote a lot more storage. Whilst the storage is a lot slower, most of the data stored on it is
+has quite a lot more storage. Whilst the storage is a lot slower, most of the data stored on it is
 for archiving and infrequent access. Data that is accessed semi-frequently is typically streamed.
 This server is used to run almost all my personal services.
 
-I also run a whole load of "cloud" services that are provided for friends and family, and other
+I also run a whole load of "cloud" services that are provided for friends, family, and also other
 businesses. These are all now under the business [Greylight Systems], which maintains various VPSs
 (distributed over [Akamai] and [Hetzner]), DNS and CDNs from [Bunny], and resources on [AWS]. It
 also maintains all the backup infrastructure (mostly distributed over AWS [S3], Hetzner
@@ -101,7 +101,7 @@ registry (for me this is [Zod]). However Zod requires a front-end HTTPS server, 
 Caddy can't be served from a registry via itself... if that makes sense.
 {% endcall %}
 
-The Caddy configuration for `nextcloud.blakerain.com` specifies the `buddy` provider in the [TLS
+The Caddy configuration for `nextcloud.blakerain.com` specifies the `bunny` provider in the [TLS
 settings] for the domain. Here's the portion of the `Caddyfile` for Nextcloud:
 
 ```caddyfile
@@ -119,7 +119,7 @@ extracts from a [SOPS] file. Using the `dns` directive enables the ACME [DNS cha
 specific `TXT` record is looked up. Caddy uses the Bunny DNS API to create that `TXT` record and,
 once the challenge has completed, remove it. The advantage of this challenge is that it does not
 require any open ports, or even for the Caddy server to be publicly accessible. This is the approach
-that I use for most of my Caddy deployments.
+that I use for most of my Caddy deployments, even for publicly accessible services.
 
 # CoreDNS over Nebula
 
@@ -314,7 +314,8 @@ Because my machines use [NetworkManager], and the Nebula VPN is not always conne
 issues those `resolvectl` commands every time the Nebula interface comes up. The interface is not
 managed by Network Manager itself, but it does adopt it, so we can still add a dispatcher script.
 
-I add this script as `/etc/NetworkManager/dispatcher.d/90-nebula-dns`:
+I add this script as `90-nebula-dns` in the `/etc/NetworkManager/dispatcher.d` directory:
+
 
 ```bash
 #!/bin/sh
@@ -330,7 +331,7 @@ resolvectl domain "$1" '~blakerain.com'
 ```
 
 I also configure Network Manager to use `systemd-resolved` by creating a configuration file
-`/etc/NetworkManager//conf.d/90-dns.conf` with the following contents:
+`/etc/NetworkManager/conf.d/90-dns.conf` with the following contents:
 
 ```
 [main]
@@ -363,18 +364,10 @@ Dec 15 16:28:54 device (nebula1): Activation: successful, device activated.
 
 ```
 
-Doing the same for `systemd-resolved.service` I can see that the DNS server and search domain were
-set too:
+Checking the journal for `systemd-resolved.service` I can see that the DNS server and search domain
+were set too:
 
 ```
-Dec 15 12:44:06 grey systemd-resolved[302]: wlo1: Bus client set default route setting: no
-Dec 15 12:44:06 grey systemd-resolved[302]: wlo1: Bus client reset DNS server list.
-Dec 15 16:06:20 grey systemd-resolved[302]: Clock change detected. Flushing caches.
-Dec 15 16:06:21 grey systemd-resolved[302]: Closing all remaining TCP connections.
-Dec 15 16:06:21 grey systemd-resolved[302]: Resetting learnt feature levels on all servers.
-Dec 15 16:06:24 grey systemd-resolved[302]: wlo1: Bus client set default route setting: yes
-Dec 15 16:06:24 grey systemd-resolved[302]: wlo1: Bus client set DNS server list to: 8.8.8.8, 8.8.4.4
-Dec 15 16:06:30 grey systemd-resolved[302]: Using degraded feature set UDP instead of UDP+EDNS0 for DNS server 192.168.100.4.
 Dec 15 16:28:54 grey systemd-resolved[302]: nebula1: Bus client set DNS server list to: 192.168.100.4
 Dec 15 16:28:54 grey systemd-resolved[302]: nebula1: Bus client set search domain list to: ~blakerain.com
 ```
@@ -411,7 +404,7 @@ how the CoreDNS instance defined above handles the `blakerain.com` domain.
 
 I wanted to link the two together: a query for `something.greylight.systems` from my PC will be sent
 to the CoreDNS running on the Dell server at home, jut like it does for anything on `blakerain.com`.
-The CoreDNS server will then forward the qyert to the CoreDNS server in the Greylight
+The CoreDNS server will then forward the query to the CoreDNS server in the Greylight
 infrastructure, which will either respond with a corresponding private address or forward it to an
 upstream DNS server.
 
@@ -440,7 +433,7 @@ greylight.systems:53 {
 ```
 
 The `greylight_upstreams` variable is defined as the address of the Greylight systems resolver
-(CoredNS running on `192.168.100.1`) along with the normal upstream resolvers. This is defined with
+(CoreDNS running on `192.168.100.1`) along with the normal upstream resolvers. This is defined with
 a new variable `greylight_resolvers` that lists the CoreDNS instances serving `greylight.systems`.
 
 
@@ -454,7 +447,7 @@ variable "greylight_resolvers" {
 
 These are then combined in the rendering of the corefile:
 
-```
+```hcl
 locals {
   # Render the template configuration for CoreDNS
   corefile = templatefile("${path.module}/Corefile.tftpl", {
@@ -476,8 +469,8 @@ subsequent upstreams, trying each one sequentially.
 
 For example, if I stop the CoreDNS instance on `192.168.100.1`, making a query for
 `something.greylight.systems` will visit the local CoreDNS server running on `blue`, which will try
-and connect to `192.168.100.1` and, failing that, move on to the `upstream_resolvers`: `1.1.1.1` and
-then `9.9.9.9`.
+and connect to `192.168.100.1` and, failing that, move on to the `upstream_resolvers`, trying
+`1.1.1.1` and then `9.9.9.9`.
 
 This is quite handy, as there are records in the public DNS under `greylight.systems` that I need,
 even if there are problems with the CoreDNS server in the Greylight infrastructure.
@@ -496,7 +489,7 @@ focussed on the configuration for the [forward plugin].
 [Dell PowerEdge R430]: https://www.dell.com/support/product-details/en-gb/product/poweredge-r430/overview
 [RAID5]: https://en.wikipedia.org/wiki/Standard_RAID_levels#RAID_5
 [Raspberry Pi 5 model B]: https://shop.pimoroni.com/products/raspberry-pi-5
-[TiB NVMe SSDs]: https://www.samsung.com/uk/memory-storage/nvme-ssd/970-evo-plus-nvme-m-2-ssd-1tb-mz-v7s1t0bw/
+[2TiB NVMe SSDs]: https://www.samsung.com/uk/memory-storage/nvme-ssd/970-evo-plus-nvme-m-2-ssd-1tb-mz-v7s1t0bw/
 [NVMe Base Duo]: https://shop.pimoroni.com/products/nvme-base-duo-for-raspberry-pi-5
 [RAID0]: https://en.wikipedia.org/wiki/Standard_RAID_levels#RAID_0
 [Syncthing]: https://syncthing.net/
