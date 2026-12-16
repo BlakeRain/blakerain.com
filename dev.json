@@ -8,13 +8,10 @@
     "exclude_directories": ["assets/css/themes"],
     "files": [
       "Cargo.toml",
-      "Makefile",
       "site.yaml",
       "build.rs",
       "data/tags.yaml",
-      "data/social.yaml",
-      "scripts/select-template.sh",
-      "scripts/render-paginated.sh"
+      "data/social.yaml"
     ]
   }
 }

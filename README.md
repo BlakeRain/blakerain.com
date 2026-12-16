@@ -21,13 +21,22 @@ The website is built using a custom processor written in Rust, and is deployed t
 
 ## Building
 
-The site can be built using the `Makefile` in the root of the repository:
+The site is built by the `generate` binary. First install the Node.js tooling (used for CSS and
+JavaScript processing), then build and run the generator:
 
 ```
-make
+pnpm install --yes
+cargo build --release
+./target/release/generate --minify
 ```
 
-A release build can be built with `make release`.
+For a debug build (faster to compile, unminified output):
+
+```
+cargo run --bin generate
+```
+
+The site is written to the `output` directory.
 
 You can run a local development server that will rebuild the site on any changes and cause the
 browser to reload the page with the new content using `cargo run --bin dev`.

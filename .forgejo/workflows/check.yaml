@@ -16,7 +16,7 @@ jobs:
       - name: Install Dependencies
         run: |
           apt-get update -y
-          apt-get install -y build-essential curl jq yq
+          apt-get install -y build-essential curl
 
       - name: Checkout the repository
         uses: actions/checkout@v7
@@ -43,7 +43,9 @@ jobs:
         run: pnpm install --yes
 
       - name: Build the site
-        run: make -j8 release
+        run: |
+          cargo build --release
+          ./target/release/generate --minify
 
       - name: Check typos
         uses: https://github.com/crate-ci/typos@master

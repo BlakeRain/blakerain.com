@@ -78,7 +78,7 @@ impl WatchConfig {
     }
 }
 
-#[derive(Debug, Deserialize, Clone, Copy)]
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
 enum BuildMode {
     Debug,
     Release,
@@ -155,22 +155,12 @@ impl DevConfig {
     }
 }
 
-async fn run_make(config: &DevConfig) -> anyhow::Result<bool> {
-    let mut child = Command::new("make");
-
-    child.arg("-j").arg(config.get_jobs().to_string());
-
-    match config.build_mode {
-        BuildMode::Debug => child.arg("MODE=debug"),
-        BuildMode::Release => child.arg("MODE=release"),
-    };
-
-    let mut child = child
-        .arg("ANSI=false")
-        .arg("RELOADER=true")
+async fn run_command(mut command: Command, what: &str) -> anyhow::Result<bool> {
+    let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()?;
+        .spawn()
+        .with_context(|| format!("failed to spawn '{what}'"))?;
 
     let stdout = child.stdout.take().context("failed to get stdout")?;
     let stderr = child.stderr.take().context("failed to get stderr")?;
@@ -203,7 +193,7 @@ async fn run_make(config: &DevConfig) -> anyhow::Result<bool> {
         .await
         .context("failed to wait for child process")?;
 
-    tracing::info!("child process exited with status {}", status);
+    tracing::info!("'{what}' exited with status {status}");
     stdout_task
         .await
         .context("failed to wait for stdout task")?;
@@ -211,11 +201,56 @@ async fn run_make(config: &DevConfig) -> anyhow::Result<bool> {
         .await
         .context("failed to wait for stderr task")?;
 
-    if !status.success() {
-        tracing::error!("make failed");
+    Ok(status.success())
+}
+
+/// Make sure the Node.js tooling (`postcss`, `terser`) is installed.
+async fn install_dependencies() -> anyhow::Result<()> {
+    tracing::info!("Installing Node dependencies");
+
+    let mut pnpm = Command::new("pnpm");
+    pnpm.arg("install").arg("--yes");
+
+    if !run_command(pnpm, "pnpm install").await? {
+        anyhow::bail!("failed to install Node dependencies");
     }
 
-    Ok(status.success())
+    Ok(())
+}
+
+/// Build the `generate` binary (in the configured mode), then run it to rebuild the site.
+async fn build_site(config: &DevConfig) -> anyhow::Result<bool> {
+    let mut cargo = Command::new("cargo");
+    cargo.arg("build");
+    cargo.arg("-j").arg(config.get_jobs().to_string());
+    cargo.arg("--bin").arg("generate");
+    if config.build_mode == BuildMode::Release {
+        cargo.arg("--release");
+    }
+
+    if !run_command(cargo, "cargo build").await? {
+        tracing::error!("failed to build the generator");
+        return Ok(false);
+    }
+
+    let generator = match config.build_mode {
+        BuildMode::Debug => PathBuf::from("target/debug/generate"),
+        BuildMode::Release => PathBuf::from("target/release/generate"),
+    };
+
+    let mut generate = Command::new(generator);
+    generate.arg("--ansi").arg("false");
+    generate.arg("--env").arg("reloader=true");
+    if config.build_mode == BuildMode::Release {
+        generate.arg("--minify");
+    }
+
+    if !run_command(generate, "generate").await? {
+        tracing::error!("failed to generate the site");
+        return Ok(false);
+    }
+
+    Ok(true)
 }
 
 #[derive(Debug, Clone)]
@@ -292,7 +327,7 @@ impl Builder {
                         Ok(message) => match message {
                             BuildMessage::Build => {
                                 tracing::info!("Rebuilding ...");
-                                if let Ok(true) = run_make(&config).await {
+                                if let Ok(true) = build_site(&config).await {
                                     tracing::info!("Rebuild successful");
                                     if let Err(err) = reloader.reload() {
                                         tracing::error!(
@@ -439,8 +474,10 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("Loading config");
     let config = Arc::new(DevConfig::load().await?);
 
+    install_dependencies().await?;
+
     tracing::info!("Running first build");
-    run_make(&config).await?;
+    build_site(&config).await?;
 
     tracing::info!("Starting server");
 
