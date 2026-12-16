@@ -28,8 +28,8 @@
       {%- if page.summary_text %}
         <meta name="description" content="{{ page.summary_text }}">
       {%- endif %}
-      {%- if page.tags and page.tags | length > 0 %}
-        <meta name="keywords" content="{{ page.tags | join(', ') }}">
+      {%- if page.frontmatter.tags and page.frontmatter.tags | length > 0 %}
+        <meta name="keywords" content="{{ page.frontmatter.tags | join(', ') }}">
       {%- endif %}
     {%- endif %}
     {%- from "macros/opengraph.html" import opengraph %}
