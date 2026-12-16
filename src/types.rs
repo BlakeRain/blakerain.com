@@ -110,10 +110,7 @@ impl TryFrom<Metadata> for PageMetadata {
 
 impl Page {
     pub fn special(path: PathBuf) -> Self {
-        let base = path
-            .parent()
-            .map(PathBuf::from)
-            .unwrap_or_else(PathBuf::new);
+        let base = path.parent().map(PathBuf::from).unwrap_or_default();
         let name = path
             .file_stem()
             .expect("to get file stem")
@@ -154,10 +151,7 @@ impl Page {
         let (frontmatter, source) = load_frontmatter_and_source(path)?;
 
         let stripped = path.strip_prefix("content").unwrap_or(path);
-        let base = stripped
-            .parent()
-            .map(PathBuf::from)
-            .unwrap_or_else(PathBuf::new);
+        let base = stripped.parent().map(PathBuf::from).unwrap_or_default();
 
         let summary_text = frontmatter
             .get("summary")
@@ -287,7 +281,7 @@ impl Page {
                 dir = parent.to_path_buf();
             }
 
-            return Ok(PathBuf::from("page.html"));
+            Ok(PathBuf::from("page.html"))
         }
     }
 }

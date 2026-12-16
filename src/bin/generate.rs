@@ -239,13 +239,9 @@ impl DirEntry {
             return None;
         };
 
-        for entry in entries {
-            if entry.is_index() || entry.is_html() {
-                return Some(entry);
-            }
-        }
-
-        None
+        entries
+            .iter()
+            .find(|entry| entry.is_index() || entry.is_html())
     }
 }
 
@@ -263,9 +259,7 @@ impl<'a> Iterator for DirEntryIter<'a> {
     type Item = &'a DirEntry;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let Some(next) = self.stack.pop() else {
-            return None;
-        };
+        let next = self.stack.pop()?;
 
         if let DirEntry::Dir { entries, .. } = next {
             for entry in entries.iter() {
@@ -363,7 +357,7 @@ impl Builder {
         let builder = self.clone();
         let context = builder.render_context(page, target, context);
 
-        let result = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             let template = builder
                 .templates
                 .get_template(&template)
@@ -375,9 +369,7 @@ impl Builder {
             Ok(result)
         })
         .await
-        .context("failed to join on task")?;
-
-        result
+        .context("failed to join on task")?
     }
 
     async fn render_from(
@@ -390,7 +382,7 @@ impl Builder {
         let builder = self.clone();
         let context = builder.render_context(page, target, minijinja::context! {});
 
-        let result = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             let template = builder
                 .templates
                 .template_from_named_str(&name, &source)
@@ -403,9 +395,7 @@ impl Builder {
             Ok(result)
         })
         .await
-        .context("failed to join on task")?;
-
-        result
+        .context("failed to join on task")?
     }
 }
 
@@ -454,10 +444,7 @@ async fn parse_markdown_page(
     let (frontmatter, source) = load_frontmatter_and_source(path)?;
 
     let path = path.strip_prefix("content").unwrap_or(path);
-    let base = path
-        .parent()
-        .map(PathBuf::from)
-        .unwrap_or_else(PathBuf::new);
+    let base = path.parent().map(PathBuf::from).unwrap_or_default();
 
     let mut page = Page {
         path: path.to_owned(),
@@ -670,14 +657,13 @@ async fn render_pagination(
             .join(page_number.to_string())
             .join("index.html");
 
-        if let Some(last_modified) = last_modified {
-            if output.is_file()
-                && !is_path_older(&output, last_modified)
-                    .await
-                    .is_ok_and(|older| older)
-            {
-                continue;
-            }
+        if let Some(last_modified) = last_modified
+            && output.is_file()
+            && !is_path_older(&output, last_modified)
+                .await
+                .is_ok_and(|older| older)
+        {
+            continue;
         }
 
         tracing::info!(
@@ -974,7 +960,7 @@ async fn main() -> anyhow::Result<()> {
         results
             .into_iter()
             .filter_map(Result::ok)
-            .filter_map(|page| page)
+            .flatten()
             .collect(),
     );
 
@@ -1090,7 +1076,7 @@ async fn main() -> anyhow::Result<()> {
         process_special(
             &builder,
             RenderTarget::Html,
-            PathBuf::from("tags").join(&tag_name).join("index.html"),
+            PathBuf::from("tags").join(tag_name).join("index.html"),
             "tag.html",
             minijinja::context! {
                 tag => tag_name
