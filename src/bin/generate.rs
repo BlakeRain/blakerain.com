@@ -670,9 +670,9 @@ async fn render_themes() -> anyhow::Result<()> {
         .context("failed to generate theme CSS")?;
 
         let css = if theme == EmbeddedThemeName::CatppuccinMocha {
-            format!("@media (prefers-color-scheme: dark) {{\n{css}\n}}")
+            format!("@media (prefers-color-scheme: dark) {{\n{css}\n}}\n")
         } else {
-            css
+            format!("{css}\n")
         };
 
         tokio::fs::write(base.join(name).with_extension("css"), css)
