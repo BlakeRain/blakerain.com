@@ -648,7 +648,10 @@ async fn render_pagination(
 
 async fn render_themes() -> anyhow::Result<()> {
     let themes = two_face::theme::extra();
-    let base = PathBuf::from("output").join("css").join("themes");
+
+    // The theme stylesheets are `@import`ed by `assets/css/syntax.css`, so they have to be
+    // written into `assets/css/themes` for postcss to resolve (and inline) them.
+    let base = PathBuf::from("assets").join("css").join("themes");
 
     tokio::fs::create_dir_all(&base)
         .await
