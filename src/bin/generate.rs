@@ -925,7 +925,7 @@ async fn main() -> anyhow::Result<()> {
         RenderTarget::Html,
         PathBuf::from("404.html"),
         "404.html",
-        minijinja::context! {},
+        minijinja::context! { noindex => true },
     )
     .await
     .context("failed to render 404 page")?;
