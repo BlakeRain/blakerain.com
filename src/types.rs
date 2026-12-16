@@ -7,7 +7,10 @@ use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
-use crate::render::{Outline, Rendered};
+use crate::{
+    parse::load_frontmatter_and_source,
+    render::{Outline, Rendered},
+};
 
 /// Estimated reading speed used to compute a page's reading time.
 const WORDS_PER_MINUTE: usize = 200;
@@ -140,6 +143,45 @@ impl Page {
     pub fn read<P: AsRef<Path>>(path: P) -> anyhow::Result<Self> {
         let source = std::fs::read_to_string(path).context("failed to read source file")?;
         serde_json::from_str(&source).context("failed to parse frontmatter")
+    }
+
+    /// Parse a raw HTML page (such as those under `content/tools`). The front-matter is parsed
+    /// and the remaining lines are kept verbatim as the page content.
+    pub fn from_html<P: AsRef<Path>>(path: P) -> anyhow::Result<Self> {
+        let path = path.as_ref();
+
+        let metadata = std::fs::metadata(path).context("failed to stat HTML file")?;
+        let (frontmatter, source) = load_frontmatter_and_source(path)?;
+
+        let stripped = path.strip_prefix("content").unwrap_or(path);
+        let base = stripped
+            .parent()
+            .map(PathBuf::from)
+            .unwrap_or_else(PathBuf::new);
+
+        let summary_text = frontmatter
+            .get("summary")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
+        let summary_text = summary_text.as_str().map(String::from);
+
+        Ok(Self {
+            path: stripped.to_path_buf(),
+            base,
+            name: stripped
+                .file_stem()
+                .context("failed to get file stem")?
+                .to_string_lossy()
+                .to_string(),
+            metadata: PageMetadata::try_from(metadata).context("failed to get page metadata")?,
+            frontmatter,
+            summary: None,
+            summary_text,
+            toc: Vec::new(),
+            content: source.join("\n"),
+            word_count: 0,
+            reading_time: 0,
+        })
     }
 
     pub fn write<P: AsRef<Path>>(&self, path: P) -> anyhow::Result<()> {

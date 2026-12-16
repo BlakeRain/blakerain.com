@@ -85,6 +85,11 @@ enum DirEntry {
         path: PathBuf,
         metadata: PageMetadata,
     },
+    // A raw HTML page, named `index.html`
+    Html {
+        path: PathBuf,
+        metadata: PageMetadata,
+    },
     // A normal file
     File {
         path: PathBuf,
@@ -108,6 +113,8 @@ impl DirEntry {
         if metadata.file_type == FileType::File {
             if path.file_name().is_some_and(|name| name == "index.md") {
                 Ok(DirEntry::Index { path, metadata })
+            } else if path.file_name().is_some_and(|name| name == "index.html") {
+                Ok(DirEntry::Html { path, metadata })
             } else {
                 Ok(DirEntry::File { path, metadata })
             }
@@ -140,6 +147,11 @@ impl DirEntry {
         matches!(self, Self::Index { .. })
     }
 
+    /// Check if this is a raw HTML page.
+    pub fn is_html(&self) -> bool {
+        matches!(self, Self::Html { .. })
+    }
+
     /// Check if this is a directory.
     pub fn is_dir(&self) -> bool {
         matches!(self, Self::Dir { .. })
@@ -149,6 +161,7 @@ impl DirEntry {
     pub fn path(&self) -> &PathBuf {
         match self {
             Self::Index { path, .. } => path,
+            Self::Html { path, .. } => path,
             Self::File { path, .. } => path,
             Self::Dir { path, .. } => path,
         }
@@ -158,6 +171,7 @@ impl DirEntry {
     pub fn metadata(&self) -> &PageMetadata {
         match self {
             Self::Index { metadata, .. } => metadata,
+            Self::Html { metadata, .. } => metadata,
             Self::File { metadata, .. } => metadata,
             Self::Dir { metadata, .. } => metadata,
         }
@@ -177,6 +191,7 @@ impl DirEntry {
     pub fn last_modified(&self) -> OffsetDateTime {
         match self {
             Self::Index { metadata, .. } => metadata.modified,
+            Self::Html { metadata, .. } => metadata.modified,
             Self::File { metadata, .. } => metadata.modified,
             Self::Dir {
                 metadata, entries, ..
@@ -218,14 +233,14 @@ impl DirEntry {
         DirEntryIter::new(self)
     }
 
-    /// Find the index in this directory.
-    pub fn get_index(&self) -> Option<&DirEntry> {
+    /// Find the page (a Markdown `index.md` or raw HTML `index.html`) in this directory.
+    pub fn get_page(&self) -> Option<&DirEntry> {
         let DirEntry::Dir { entries, .. } = self else {
             return None;
         };
 
         for entry in entries {
-            if entry.is_index() {
+            if entry.is_index() || entry.is_html() {
                 return Some(entry);
             }
         }
@@ -394,7 +409,42 @@ impl Builder {
     }
 }
 
+/// Parse a page from its source, dispatching on whether it is Markdown or raw HTML.
 async fn parse_page(
+    builder: Builder,
+    target: RenderTarget,
+    entry: &DirEntry,
+) -> anyhow::Result<Page> {
+    if entry.is_html() {
+        return parse_html_page(target, entry).await;
+    }
+
+    parse_markdown_page(builder, target, entry).await
+}
+
+/// Parse a raw HTML page (e.g. one of the tools): the front-matter is parsed and the body is kept
+/// verbatim, rather than being rendered as a template or converted from Markdown.
+async fn parse_html_page(target: RenderTarget, entry: &DirEntry) -> anyhow::Result<Page> {
+    let path = entry.path();
+
+    let page = Page::from_html(path)
+        .with_context(|| format!("failed to parse HTML page: {}", path.display()))?;
+
+    let output = entry.parsed_path(target);
+    if let Some(parent) = output.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .with_context(|| format!("failed to create parent directory: {}", output.display()))?;
+    }
+
+    tracing::info!(?path, ?output, "Parsed HTML page");
+
+    page.write(output).context("failed to write page JSON")?;
+
+    Ok(page)
+}
+
+async fn parse_markdown_page(
     builder: Builder,
     target: RenderTarget,
     entry: &DirEntry,
@@ -478,10 +528,15 @@ async fn process_dir(
     target: RenderTarget,
     entry: &DirEntry,
 ) -> anyhow::Result<Option<Page>> {
-    let Some(index) = entry.get_index() else {
-        tracing::info!("directory has no 'index.md'; skipping");
+    let Some(index) = entry.get_page() else {
+        tracing::info!("directory has no page ('index.md' or 'index.html'); skipping");
         return Ok(None);
     };
+
+    // Raw HTML pages (the tools) are not part of any feed.
+    if index.is_html() && target == RenderTarget::Rss {
+        return Ok(None);
+    }
 
     let parsed = index.parsed_path(target);
     let parsed = if !parsed.is_file()
@@ -808,6 +863,52 @@ async fn render_js(minify: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Copy the tool scripts (`content/tools/**/*.js`) verbatim into `output/tools`, where they are
+/// loaded by the browser as ES modules.
+async fn copy_tool_scripts() -> anyhow::Result<()> {
+    let scripts = DirEntry::collect("content/tools")
+        .await
+        .context("failed to collect tool scripts")?;
+
+    for script in scripts.iter() {
+        let DirEntry::File { path, metadata, .. } = script else {
+            continue;
+        };
+
+        if path.extension().and_then(|ext| ext.to_str()) != Some("js") {
+            continue;
+        }
+
+        let target_path = PathBuf::from("output").join(
+            path.strip_prefix("content")
+                .with_context(|| format!("failed to strip 'content/' prefix from {:?}", path))?,
+        );
+
+        if !target_path.is_file()
+            || is_path_older(&target_path, metadata.modified)
+                .await
+                .is_ok_and(|result| result)
+        {
+            if let Some(parent) = target_path.parent() {
+                tokio::fs::create_dir_all(parent)
+                    .await
+                    .context("failed to create parent directory")?;
+            }
+
+            tracing::info!(
+                path = %path.display(),
+                "copying tool script"
+            );
+
+            tokio::fs::copy(path, target_path)
+                .await
+                .context("failed to copy tool script")?;
+        }
+    }
+
+    Ok(())
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 struct Tags {
     tags: HashMap<String, Tag>,
@@ -922,6 +1023,10 @@ async fn main() -> anyhow::Result<()> {
     render_js(args.minify)
         .await
         .context("failed to render site JS")?;
+
+    copy_tool_scripts()
+        .await
+        .context("failed to copy tool scripts")?;
 
     process_special(
         &builder,
