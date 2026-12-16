@@ -33,17 +33,17 @@ RUST_SOURCES = $(shell find src -type f -name '*.rs')
 TEMPLATES = $(shell find templates -type f)
 CONTENT = $(shell find content -type f -name '*.md')
 PAGES_HTML = $(patsubst content/%.md,output/%.html,$(CONTENT))
-PAGES_HTML_JSON = $(patsubst output/%.html,build/content/%.html.json,$(PAGES_HTML))
+PAGES_HTML_JSON = $(patsubst output/%.html,build/%.html.json,$(PAGES_HTML))
 
 # RSS variants of the blog and weeknotes pages.
 RSS_CONTENT = $(shell find content/blog content/weeknotes -type f -name '*.md')
-PAGES_RSS_JSON = $(patsubst content/%.md,build/content/%.rss.json,$(RSS_CONTENT))
+PAGES_RSS_JSON = $(patsubst content/%.md,build/%.rss.json,$(RSS_CONTENT))
 
 # Tool pages are raw HTML (not Markdown), processed with the `html` tool. Their `index.js` files
 # are copied verbatim and loaded by the browser as ES modules.
 TOOLS = $(shell find content/tools -type f -name '*.html')
 TOOLS_HTML = $(patsubst content/tools/%.html,output/tools/%.html,$(TOOLS))
-TOOLS_HTML_JSON = $(patsubst output/tools/%.html,build/content/tools/%.html.json,$(TOOLS_HTML))
+TOOLS_HTML_JSON = $(patsubst output/tools/%.html,build/tools/%.html.json,$(TOOLS_HTML))
 TOOLS_SCRIPTS = $(patsubst content/tools/%.js,output/tools/%.js,$(shell find content/tools -type f -name '*.js'))
 
 TAGS = $(shell cat data/tags.yaml | yq -r '.tags | keys | .[]' | sort)
@@ -94,19 +94,19 @@ $(MARKDOWN): build/.cargo.$(MODE)
 $(RENDER): build/.cargo.$(MODE)
 $(THEME_EXPORTER): build/.cargo.$(MODE)
 
-output/%.html: build/content/%.html.json $(RENDER) $(TEMPLATES)
+output/%.html: build/%.html.json $(RENDER) $(TEMPLATES)
 	mkdir -p $(dir $@)
 	cat $< | $(RENDER) $(RENDER_FLAGS) -o $@ $$(./scripts/select-template.sh $< $*)
 
-build/content/%.html.json: content/%.md $(MARKDOWN) $(TEMPLATES)
+build/%.html.json: content/%.md $(MARKDOWN) $(TEMPLATES)
 	mkdir -p $(dir $@)
 	$(MARKDOWN) $(MARKDOWN_FLAGS) -o $@ $<
 
-build/content/%.rss.json: content/%.md $(MARKDOWN) $(TEMPLATES)
+build/%.rss.json: content/%.md $(MARKDOWN) $(TEMPLATES)
 	mkdir -p $(dir $@)
 	$(MARKDOWN) $(MARKDOWN_FLAGS) --target rss -o $@ $<
 
-build/content/tools/%.html.json: content/tools/%.html $(HTML) $(TEMPLATES)
+build/tools/%.html.json: content/tools/%.html $(HTML) $(TEMPLATES)
 	mkdir -p $(dir $@)
 	$(HTML) $(HTML_FLAGS) -o $@ $<
 
@@ -143,7 +143,7 @@ output/index.xml: $(PAGES_RSS_JSON) $(RENDER) $(TEMPLATES)
 	mkdir -p $(dir $@)
 	echo '{}' | $(RENDER) -o $@ rss.xml
 
-output/blog/index.xml: $(filter build/content/blog/%,$(PAGES_RSS_JSON)) $(RENDER) $(TEMPLATES)
+output/blog/index.xml: $(filter build/blog/%,$(PAGES_RSS_JSON)) $(RENDER) $(TEMPLATES)
 	mkdir -p $(dir $@)
 	echo '{"target":"blog"}' | $(RENDER) $(RENDER_FLAGS) -o $@ rss.xml
 

@@ -1,5 +1,5 @@
 {%- macro bandcamp(album, url, tracklist=false) %}
-{%- if site.target == "rss" %}
+{%- if env.render_target == "rss" %}
 ```html
 <p><a href="{{ url }}">{{ caller() }}</a></p>
 ```

@@ -18,7 +18,7 @@ SECTION="$1"
 TEMPLATE="$2"
 DEFAULT_SIZE="${3:-10}"
 
-INDEX_JSON="build/content/${SECTION}/index.html.json"
+INDEX_JSON="build/${SECTION}/index.html.json"
 if [ ! -f "$INDEX_JSON" ]; then
   echo "error: no index JSON at ${INDEX_JSON}" >&2
   exit 1
@@ -36,7 +36,7 @@ fi
 #
 # Note: Page 1 is rendered by the normal Makefile rule.
 
-COUNT=$(find "build/content/${SECTION}" -mindepth 2 -name index.html.json | wc -l | tr -d ' ')
+COUNT=$(find "build/${SECTION}" -mindepth 2 -name index.html.json | wc -l | tr -d ' ')
 TOTAL=$(( (COUNT + PAGE_SIZE - 1) / PAGE_SIZE ))
 
 RENDER="${RENDER:-target/debug/render}"

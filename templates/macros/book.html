@@ -1,5 +1,5 @@
 {%- macro book(url, title, cover, author, subtitle=none, rating=0, year=0, pages=0) %}
-{%- if site.target == "rss" %}
+{%- if env.render_target == "rss" %}
 ```html
 <p>
   <a href="{{ url }}"><strong>{{ title }}</strong></a>

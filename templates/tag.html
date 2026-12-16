@@ -1,8 +1,8 @@
 {% from "macros/article/item.html" import article_item %}
 {% extends "base.html" %}
-{% block title %}{{ page.tag }}{% endblock %}
+{% block title %}{{ context.tag }}{% endblock %}
 {% block main %}
-{% set tag_info = load_data("data/tags.yaml").tags[page.tag] %}
+{% set tag_info = load_data("data/tags.yaml").tags[context.tag] %}
 <main class="articles-list content">
   <h1>
     {{ icon("bootstrap", "tags-fill") }}
@@ -11,7 +11,7 @@
   </h1>
   <div class="items separated">
     {%- for blog_page in load_pages("blog") | sort(attribute="frontmatter.date", reverse=true) %}
-      {% if page.tag is in blog_page.frontmatter.tags %}
+      {% if context.tag is in blog_page.frontmatter.tags %}
         {% call article_item(blog_page) %}
           {% if blog_page.frontmatter.summary %}
             <p>{{ blog_page.frontmatter.summary }}</p>

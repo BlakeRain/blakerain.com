@@ -2,7 +2,7 @@
 <?xml-stylesheet href="/pretty-feed-v3.xsl" type="text/xsl"?>
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
   <channel>
-    {% if page.target == "blog" -%}
+    {% if context.target == "blog" -%}
       <link>{{ site.base_url | safe }}blog/</link>
       <title>Blake Rain's Blog Posts</title>
       <description>Recent blog posts by Blake Rain</description>
@@ -17,7 +17,7 @@
     <managingEditor>blake@blakerain.com (Blake Rain)</managingEditor>
     <webMaster>blake@blakerain.com (Blake Rain)</webMaster>
     <lastBuildDate>{{ env.now | datetime(format="rfc2822") }}</lastBuildDate>
-    {% if page.target == "blog" -%}
+    {% if context.target == "blog" -%}
       {% set pages = load_pages("blog", target="rss") -%}
     {%- else -%}
       {% set pages = load_pages("blog", target="rss") -%}

@@ -7,7 +7,7 @@
   {%- else -%}
     {{ content | safe }}
   {%- endif -%}
-  {%- if site.target != "rss" -%}
+  {%- if env.render_target != "rss" -%}
     <a class="heading-anchor" href="#{{ id }}">#</a>
   {%- endif -%}
 </h{{ level }}>

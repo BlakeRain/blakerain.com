@@ -58,6 +58,8 @@ pub fn process(base: &str, src: &str, spec: &ImageSpec) -> anyhow::Result<String
     let src = src.strip_prefix("./").unwrap_or(src);
     let src = PathBuf::from(src);
 
+    tracing::info!(path = ?src, "processing image");
+
     let src_path = PathBuf::from("content").join(PathBuf::from(base).join(&src));
     let src = PathBuf::from(base).join(src);
 

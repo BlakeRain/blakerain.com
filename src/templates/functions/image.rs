@@ -11,6 +11,15 @@ fn site_attr(state: &State, name: &str) -> Result<Option<String>, Error> {
     Ok(value.as_str().map(String::from))
 }
 
+fn env_attr(state: &State, name: &str) -> Result<Option<String>, Error> {
+    let Some(env) = state.lookup("env") else {
+        return Ok(None);
+    };
+
+    let value = env.get_attr(name)?;
+    Ok(value.as_str().map(String::from))
+}
+
 pub fn image(state: &State, src: &str, spec: &str) -> Result<Value, Error> {
     let Some(page) = state.lookup("page") else {
         return Err(Error::new(
@@ -41,7 +50,7 @@ pub fn image(state: &State, src: &str, spec: &str) -> Result<Value, Error> {
         )
     })?;
 
-    if site_attr(state, "target")?.as_deref() == Some("rss")
+    if env_attr(state, "render_target")?.as_deref() == Some("rss")
         && let Some(base_url) = site_attr(state, "base_url")?
     {
         path = format!("{}{}", base_url.trim_end_matches('/'), path);

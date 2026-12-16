@@ -15,7 +15,6 @@ use sha2::{Digest, Sha256};
 use crate::{
     parse::{AttributeValue, CodeBlockSpec},
     pikchr, syntax,
-    types::Site,
 };
 
 fn map_alignment(alignment: Alignment) -> Value {
@@ -226,7 +225,7 @@ enum SummaryState {
     Finished(String),
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Outline {
     #[serde(skip)]
     level: u32,
@@ -291,13 +290,13 @@ struct State<'t> {
     word_count: usize,
     summary_text: SummaryState,
     summary_html: Option<String>,
-    site: Value,
+    context: Value,
     base: String,
     writer: FmtWriter<String>,
 }
 
 impl<'t> State<'t> {
-    fn new(templates: &'t Environment<'t>, base: &str, site: &Site) -> anyhow::Result<Self> {
+    fn new(templates: &'t Environment<'t>, context: Value, base: &str) -> anyhow::Result<Self> {
         let mut tcache = HashMap::new();
         for path in TEMPLATE_PATHS {
             tcache.insert(
@@ -319,7 +318,7 @@ impl<'t> State<'t> {
             footnotes: HashMap::new(),
             summary_text: SummaryState::Writing(FmtWriter(String::new())),
             summary_html: None,
-            site: Value::from(Serde(site)),
+            context,
             base: String::from(base),
             writer: FmtWriter(String::new()),
         })
@@ -444,8 +443,10 @@ impl<'t> State<'t> {
         template
             .render(minijinja::context! {
                 content => writer.0,
-                site => &self.site,
-                ..Value::from(Serde(&context))
+                ..minijinja::context! {
+                    ..&self.context,
+                    ..Value::from(Serde(&context))
+                }
             })
             .with_context(|| format!("failed to render template '{}'", template_path))
     }
@@ -702,8 +703,10 @@ impl<'t> State<'t> {
                 let output = template
                     .render(minijinja::context! {
                         content,
-                        site => &self.site,
-                        ..Value::from(Serde(&context))
+                        ..minijinja::context! {
+                            ..&self.context,
+                            ..Value::from(Serde(&context))
+                        }
                     })
                     .with_context(|| format!("failed to render template {template_path:?}"))?;
 
@@ -885,8 +888,10 @@ impl<'t> State<'t> {
                             width => light_image.width,
                             height => light_image.height,
                             attributes => attributes,
-                            site => &self.site,
-                            ..Value::from(Serde(&info))
+                            ..minijinja::context! {
+                                ..&self.context,
+                                ..Value::from(Serde(&info))
+                            }
                         })
                         .context("failed to render codeblock template")?;
 
@@ -918,8 +923,10 @@ impl<'t> State<'t> {
                         .render(minijinja::context! {
                             content,
                             attributes,
-                            site => &self.site,
-                            ..Value::from(Serde(&info))
+                            ..minijinja::context! {
+                                ..&self.context,
+                                ..Value::from(Serde(&info))
+                            }
                         })
                         .context("failed to render codeblock template")?;
 
@@ -1050,14 +1057,14 @@ const TOC_MARKER: &str = "<!--TOC-->";
 
 pub fn render<'a, I>(
     templates: &Environment<'static>,
+    context: Value,
     base: &str,
-    site: &Site,
     events: I,
 ) -> anyhow::Result<Rendered>
 where
     I: Iterator<Item = (Event<'a>, Range<usize>)>,
 {
-    let mut state = State::new(templates, base, site)?;
+    let mut state = State::new(templates, context, base)?;
 
     for (event, range) in events {
         dispatch(&mut state, event)

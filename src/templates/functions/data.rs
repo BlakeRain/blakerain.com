@@ -8,7 +8,7 @@ use minijinja::{
 
 use crate::{
     parsing::{toml::parse_toml, yaml::parse_yaml},
-    types::Page,
+    types::{Page, RenderTarget},
 };
 
 pub fn load_data(path: &str) -> Result<Value, Error> {
@@ -62,20 +62,19 @@ pub fn load_data(path: &str) -> Result<Value, Error> {
 }
 
 pub fn load_page(path: &str, kwargs: Kwargs) -> Result<Value, Error> {
-    let target = kwargs.get::<Option<&str>>("target")?.unwrap_or("html");
+    let target = kwargs
+        .get::<Option<Serde<RenderTarget>>>("target")?
+        .unwrap_or(Serde(RenderTarget::Html));
+    let path = PathBuf::from("build").join(path);
 
-    let mut path = PathBuf::from(path);
-    path.add_extension(format!("{target}.json"));
-    let path = PathBuf::from("build/content").join(path);
-
-    if !path.is_file() {
+    if !path.is_dir() {
         return Err(Error::new(
             ErrorKind::InvalidOperation,
             format!("page not found at {:?}", path),
         ));
     }
 
-    let page = Page::load(&path).map_err(|err| {
+    let page = Page::load(&path, *target).map_err(|err| {
         Error::new(
             ErrorKind::InvalidOperation,
             format!("failed to load page at {:?}: {}", path, err),
@@ -86,10 +85,12 @@ pub fn load_page(path: &str, kwargs: Kwargs) -> Result<Value, Error> {
 }
 
 pub fn load_pages(path: &str, kwargs: Kwargs) -> Result<Value, Error> {
-    let target = kwargs.get::<Option<&str>>("target")?.unwrap_or("html");
+    let target = kwargs
+        .get::<Option<Serde<RenderTarget>>>("target")?
+        .unwrap_or(Serde(RenderTarget::Html));
 
     let path = PathBuf::from(path);
-    let path = PathBuf::from("build/content").join(path);
+    let path = PathBuf::from("build").join(path);
 
     if !path.is_dir() {
         tracing::error!(?path, "pages path is not a directory");
@@ -101,7 +102,7 @@ pub fn load_pages(path: &str, kwargs: Kwargs) -> Result<Value, Error> {
     }
 
     tracing::debug!(?path, "loading pages");
-    let pages = Page::load_all(&path, target).map_err(|err| {
+    let pages = Page::load_all(&path, *target).map_err(|err| {
         tracing::error!(?path, ?err, "failed to load pages");
 
         Error::new(
@@ -134,8 +135,8 @@ pub fn related(
         return Ok(Value::from(Vec::<Value>::new()));
     }
 
-    let path = PathBuf::from("build").join("content").join(section);
-    let pages = Page::load_all(&path, "html").map_err(|err| {
+    let path = PathBuf::from("build").join(section);
+    let pages = Page::load_all(&path, RenderTarget::Html).map_err(|err| {
         tracing::error!(?path, ?err, "failed to load pages");
 
         Error::new(
