@@ -25,6 +25,7 @@
     <link rel="human-json" href="/human.json">
     {%- if page %}
       <link rel="canonical" href="https://blakerain.com/{{ page.base }}/">
+      <link rel="canonical" href="{{ base_url(page.base ~ "/") | safe }}">
       {%- if page.summary_text %}
         <meta name="description" content="{{ page.summary_text }}">
       {%- endif %}
