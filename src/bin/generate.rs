@@ -499,6 +499,33 @@ async fn process_dir(
     Ok(Some(parsed))
 }
 
+async fn write_rendered(
+    builder: &Builder,
+    rendered_path: PathBuf,
+    rendered: String,
+) -> anyhow::Result<()> {
+    let result = if let Some(ref cfg) = builder.minify_cfg {
+        minify_html::minify(rendered.as_bytes(), cfg)
+    } else {
+        rendered.as_bytes().to_vec()
+    };
+
+    if let Some(parent) = rendered_path.parent() {
+        tokio::fs::create_dir_all(parent).await.with_context(|| {
+            format!(
+                "failed to create parent directory: {}",
+                rendered_path.display()
+            )
+        })?;
+    }
+
+    tokio::fs::write(rendered_path, result)
+        .await
+        .context("failed to write rendered HTML")?;
+
+    Ok(())
+}
+
 async fn render_page(builder: Builder, page: &Page) -> anyhow::Result<()> {
     let Some((dir, _)) = builder.files.find(&page.path) else {
         anyhow::bail!("cannot find entry for page {:?}", page.path);
@@ -528,27 +555,7 @@ async fn render_page(builder: Builder, page: &Page) -> anyhow::Result<()> {
         .render(page, RenderTarget::Html, minijinja::context! {}, template)
         .await?;
 
-    let result = if let Some(ref cfg) = builder.minify_cfg {
-        let result = result.as_bytes();
-        minify_html::minify(result, cfg)
-    } else {
-        result.as_bytes().to_vec()
-    };
-
-    if let Some(parent) = rendered_path.parent() {
-        tokio::fs::create_dir_all(parent).await.with_context(|| {
-            format!(
-                "failed to create parent directory: {}",
-                rendered_path.display()
-            )
-        })?;
-    }
-
-    tokio::fs::write(rendered_path, result)
-        .await
-        .context("failed to write rendered HTML")?;
-
-    Ok(())
+    write_rendered(&builder, rendered_path, result).await
 }
 
 async fn process_special<S: Into<String>>(
@@ -568,25 +575,73 @@ async fn process_special<S: Into<String>>(
         )
         .await?;
 
-    let result = if let Some(ref cfg) = builder.minify_cfg {
-        let result = result.as_bytes();
-        minify_html::minify(result, cfg)
-    } else {
-        result.as_bytes().to_vec()
-    };
+    write_rendered(builder, rendered_path, result).await
+}
 
-    if let Some(parent) = rendered_path.parent() {
-        tokio::fs::create_dir_all(parent).await.with_context(|| {
-            format!(
-                "failed to create parent directory: {}",
-                rendered_path.display()
-            )
-        })?;
+async fn render_pagination(
+    builder: &Builder,
+    index: &Page,
+    page_size: usize,
+) -> anyhow::Result<()> {
+    let base = index.base.clone();
+    let template = index
+        .find_template()
+        .context("cannot find template for paginated section")?
+        .to_string_lossy()
+        .to_string();
+
+    let count = builder
+        .pages
+        .iter()
+        .filter(|page| page.path != index.path && page.path.starts_with(&base))
+        .count();
+
+    let page_size = page_size.max(1);
+    let total_pages = count.div_ceil(page_size);
+
+    if total_pages < 2 {
+        return Ok(());
     }
 
-    tokio::fs::write(rendered_path, result)
-        .await
-        .context("failed to write rendered HTML")?;
+    let last_modified = builder
+        .files
+        .find(&base)
+        .map(|(_, dir)| dir.last_modified());
+
+    for page_number in 2..=total_pages {
+        let output = PathBuf::from("output")
+            .join(&base)
+            .join("page")
+            .join(page_number.to_string())
+            .join("index.html");
+
+        if let Some(last_modified) = last_modified {
+            if output.is_file()
+                && !is_path_older(&output, last_modified)
+                    .await
+                    .is_ok_and(|older| older)
+            {
+                continue;
+            }
+        }
+
+        tracing::info!(
+            section = %base.display(),
+            page = page_number,
+            "rendering paginated page"
+        );
+
+        let rendered = builder
+            .render(
+                index,
+                RenderTarget::Html,
+                minijinja::context! { page_number => page_number },
+                template.clone(),
+            )
+            .await?;
+
+        write_rendered(builder, output, rendered).await?;
+    }
 
     Ok(())
 }
@@ -835,6 +890,20 @@ async fn main() -> anyhow::Result<()> {
 
     if results.iter().any(Result::is_err) {
         anyhow::bail!("error(s) encountered rendering pages");
+    }
+
+    for page in builder.pages.iter() {
+        let Some(page_size) = page
+            .frontmatter
+            .get("paginate")
+            .and_then(serde_json::Value::as_u64)
+        else {
+            continue;
+        };
+
+        render_pagination(&builder, page, page_size as usize)
+            .await
+            .with_context(|| format!("failed to render pagination for {:?}", page.path))?;
     }
 
     copy_static_files()
