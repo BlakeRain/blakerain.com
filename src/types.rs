@@ -256,32 +256,4 @@ impl Page {
         let date = date.as_str()?;
         Some(String::from(date))
     }
-
-    pub fn find_template(&self) -> anyhow::Result<PathBuf> {
-        if let Some(value) = self.frontmatter.get("template") {
-            let Some(value) = value.as_str() else {
-                anyhow::bail!("'template' in frontmatter was not a string");
-            };
-
-            Ok(PathBuf::from(value))
-        } else {
-            let mut dir = self.base.clone();
-
-            loop {
-                let template_path = dir.join("page.html");
-
-                if PathBuf::from("templates").join(&template_path).is_file() {
-                    return Ok(template_path);
-                }
-
-                let Some(parent) = dir.parent() else {
-                    break;
-                };
-
-                dir = parent.to_path_buf();
-            }
-
-            Ok(PathBuf::from("page.html"))
-        }
-    }
 }

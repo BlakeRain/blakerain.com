@@ -394,7 +394,9 @@ struct BuilderInner {
     extra_env: BTreeMap<String, String>,
     minify_cfg: Option<minify_html::Cfg>,
     templates: Environment<'static>,
+    templates_path: PathBuf,
     inputs: InputTimes,
+    fingerprint: Fingerprint,
     force_rebuild: bool,
     files: DirEntry,
     pages: Vec<Page>,
@@ -416,33 +418,90 @@ impl Clone for Builder {
 }
 
 impl Builder {
-    fn new(
-        site: Site,
-        extra_env: BTreeMap<String, String>,
-        minify_cfg: Option<minify_html::Cfg>,
-        templates: Environment<'static>,
-        inputs: InputTimes,
-        force_rebuild: bool,
-        files: DirEntry,
-    ) -> Self {
+    async fn new(args: &Args, files: DirEntry) -> anyhow::Result<Self> {
+        let extra_env = args.collect_env()?;
+        let minify_cfg = args.get_minify_cfg();
+
+        // Establish the path to the `site.yaml` file, falling back to repo-root. Then read the site
+        // configuration.
+        let site_path = args
+            .site
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("site.yaml"));
+        tracing::info!(path = ?site_path, "loading site configuration");
+        let site = Site::load(&site_path).context("failed to load site configuration")?;
+
+        let templates_path = args
+            .templates
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("templates"));
+        tracing::info!(path = ?templates_path, "loading templates");
+        let templates = load_templates(&templates_path).context("failed to load templates")?;
+
+        let inputs = InputTimes::get(&site_path, &templates_path)
+            .await
+            .context("failed to build input times")?;
+
+        let fingerprint = Fingerprint::new(&args, &site_path, &templates_path, &extra_env);
+        let old_fingerprint = Fingerprint::load().await;
+        let force_rebuild = old_fingerprint.as_ref() != Some(&fingerprint);
+
+        if force_rebuild {
+            tracing::info!("build options changed; rebuilding everything");
+        }
+
         let pages = Vec::new();
         let inner = BuilderInner {
             site,
             extra_env,
             minify_cfg,
             templates,
+            templates_path,
             inputs,
+            fingerprint,
             force_rebuild,
             files,
             pages,
         };
         let inner = Arc::new(inner);
-        Self { inner }
+        Ok(Self { inner })
     }
 
     fn with_pages(mut self, pages: Vec<Page>) -> Self {
         Arc::make_mut(&mut self.inner).pages = pages;
         self
+    }
+
+    /// Find the template that should be used to render a page.
+    ///
+    /// A page can name its template explicitly with the `template` frontmatter key; otherwise the
+    /// closest `page.html` in the page's section is used.
+    fn find_template(&self, page: &Page) -> anyhow::Result<PathBuf> {
+        if let Some(value) = page.frontmatter.get("template") {
+            let Some(value) = value.as_str() else {
+                anyhow::bail!("'template' in frontmatter was not a string");
+            };
+
+            return Ok(PathBuf::from(value));
+        }
+
+        let mut dir = page.base.clone();
+
+        loop {
+            let template_path = dir.join("page.html");
+
+            if self.templates_path.join(&template_path).is_file() {
+                return Ok(template_path);
+            }
+
+            let Some(parent) = dir.parent() else {
+                break;
+            };
+
+            dir = parent.to_path_buf();
+        }
+
+        Ok(PathBuf::from("page.html"))
     }
 
     /// Find an entry in the content tree.
@@ -861,8 +920,8 @@ async fn render_page(builder: Builder, page: &Page) -> anyhow::Result<()> {
         return Ok(());
     }
 
-    let template = page
-        .find_template()
+    let template = builder
+        .find_template(page)
         .context("cannot find template for page")?;
     let template = template.to_string_lossy().to_string();
 
@@ -914,8 +973,8 @@ async fn render_pagination(
     page_size: usize,
 ) -> anyhow::Result<()> {
     let base = index.base.clone();
-    let template = index
-        .find_template()
+    let template = builder
+        .find_template(index)
         .context("cannot find template for paginated section")?
         .to_string_lossy()
         .to_string();
@@ -1258,48 +1317,10 @@ async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     setup_tracing(args.ansi, Some(args.verbose));
 
-    let extra_env = args.collect_env()?;
-    let minify_cfg = args.get_minify_cfg();
-
-    let site_path = args
-        .site
-        .clone()
-        .unwrap_or_else(|| PathBuf::from("site.yaml"));
-    tracing::info!(path = ?site_path, "loading site configuration");
-    let site = Site::load(&site_path).context("failed to load site configuration")?;
-
-    let templates_path = args
-        .templates
-        .clone()
-        .unwrap_or_else(|| PathBuf::from("templates"));
-    tracing::info!(path = ?templates_path, "loading templates");
-    let templates = load_templates(&templates_path).context("failed to load templates")?;
-
     let files = DirEntry::collect("content")
         .await
         .context("failed to collect content")?;
-
-    let inputs = InputTimes::get(&site_path, &templates_path)
-        .await
-        .context("failed to build input times")?;
-
-    let fingerprint = Fingerprint::new(&args, &site_path, &templates_path, &extra_env);
-    let old_fingerprint = Fingerprint::load().await;
-    let force_rebuild = old_fingerprint.as_ref() != Some(&fingerprint);
-
-    if force_rebuild {
-        tracing::info!("build options changed; rebuilding everything");
-    }
-
-    let builder = Builder::new(
-        site,
-        extra_env,
-        minify_cfg,
-        templates,
-        inputs,
-        force_rebuild,
-        files,
-    );
+    let builder = Builder::new(&args, files).await?;
 
     let results = stream::iter(builder.files.iter().filter(|entry| entry.is_dir()))
         .map(|dir| {
@@ -1467,8 +1488,9 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("failed to render tags/{}/index.html", tag_name))?;
     }
 
-    if force_rebuild {
-        fingerprint
+    if builder.force_rebuild {
+        builder
+            .fingerprint
             .save()
             .await
             .context("failed to save build fingerprint")?;
