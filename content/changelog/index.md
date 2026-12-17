@@ -9,6 +9,26 @@ sitemap:
   disable: true
 ---
 
+# 2026-12-16
+
+Replaced the old `Makefile` build process with the new [Rust-based generator](https://git.blakerain.com/BlakeRain/blakerain.com/src/commit/e3220819433099456d539a50992696498ef59a7f/src/bin/generate.rs), along with a few small fixes.
+
+- Fixed a few issues in the new generator around canonical URLs, tag lookups, `noindex` metadata,
+  and syntax CSS output.
+- Don't generate the Catppuccin syntax highlighting CSS files if they already exists.
+- Corrected the order of operations in the `dev` server so we check watch exclusions before
+  inclusions.
+
+# 2026-12-15
+
+- Added the blog post [Using CoreDNS over Nebula](/blog/using-coredns-over-nebula).
+- Allowed overriding the development server hostname with the `HOST` environment variable, as well
+  as the existing `PORT` override.
+
+# 2026-12-14
+
+- Fixed the wrong query response pasted in the [2026-W50 weeknote](/weeknotes/2026-W50).
+
 # 2026-12-13
 
 Small changes to the [hosting](/hosting) and [uses](/uses) pages to add more software. I also
