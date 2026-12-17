@@ -541,7 +541,7 @@ async fn process_dir(
     Ok(Some(parsed))
 }
 
-async fn write_rendered(
+async fn write_html(
     builder: &Builder,
     rendered_path: PathBuf,
     rendered: String,
@@ -597,7 +597,7 @@ async fn render_page(builder: Builder, page: &Page) -> anyhow::Result<()> {
         .render(page, RenderTarget::Html, minijinja::context! {}, template)
         .await?;
 
-    write_rendered(&builder, rendered_path, result).await
+    write_html(&builder, rendered_path, result).await
 }
 
 async fn process_special<S: Into<String>>(
@@ -617,7 +617,7 @@ async fn process_special<S: Into<String>>(
         )
         .await?;
 
-    write_rendered(builder, rendered_path, result).await
+    write_html(builder, rendered_path, result).await
 }
 
 async fn render_pagination(
@@ -681,7 +681,7 @@ async fn render_pagination(
             )
             .await?;
 
-        write_rendered(builder, output, rendered).await?;
+        write_html(builder, output, rendered).await?;
     }
 
     Ok(())
