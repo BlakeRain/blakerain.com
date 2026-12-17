@@ -703,6 +703,11 @@ async fn render_themes() -> anyhow::Result<()> {
         EmbeddedThemeName::CatppuccinMocha,
     ] {
         let name = theme.as_name().to_lowercase().replace(' ', "-");
+        let path = base.join(&name).with_extension("css");
+
+        if path.exists() {
+            continue;
+        }
 
         let css = two_face::re_exports::syntect::html::css_for_theme_with_class_style(
             themes.get(theme),
@@ -716,7 +721,13 @@ async fn render_themes() -> anyhow::Result<()> {
             format!("{css}\n")
         };
 
-        tokio::fs::write(base.join(name).with_extension("css"), css)
+        tracing::info!(
+            path = %path.display(),
+            theme = %name,
+            "writing Catppuccin theme CSS file"
+        );
+
+        tokio::fs::write(&path, css)
             .await
             .context("failed to write theme CSS")?;
     }
