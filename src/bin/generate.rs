@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     path::{Component, Path, PathBuf},
     sync::Arc,
 };
@@ -53,8 +53,8 @@ struct Args {
 }
 
 impl Args {
-    fn collect_env(&self) -> anyhow::Result<HashMap<String, String>> {
-        let mut extra_env = HashMap::new();
+    fn collect_env(&self) -> anyhow::Result<BTreeMap<String, String>> {
+        let mut extra_env = BTreeMap::new();
 
         for env in &self.env {
             let Some((key, value)) = env.split_once('=') else {
@@ -271,6 +271,58 @@ impl<'a> Iterator for DirEntryIter<'a> {
     }
 }
 
+/// The build options that affect the contents of the generated output.
+///
+/// When this changes between runs, every output is considered stale, as the generator cannot know
+/// which files were affected by the change.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Fingerprint {
+    profile: String,
+    version: String,
+    minify: bool,
+    site: PathBuf,
+    templates: PathBuf,
+    env: BTreeMap<String, String>,
+}
+
+impl Fingerprint {
+    /// The path used to persist the fingerprint between builds.
+    const PATH: &'static str = "build/fingerprint.json";
+
+    fn new(args: &Args, site: &Path, templates: &Path, env: &BTreeMap<String, String>) -> Self {
+        Self {
+            profile: env!("CARGO_PROFILE").to_string(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            minify: args.minify,
+            site: site.to_path_buf(),
+            templates: templates.to_path_buf(),
+            env: env.clone(),
+        }
+    }
+
+    /// Load the fingerprint from the previous build, if there was one.
+    async fn load() -> Option<Self> {
+        let source = tokio::fs::read_to_string(Self::PATH).await.ok()?;
+        serde_json::from_str(&source).ok()
+    }
+
+    /// Persist the fingerprint for the next build.
+    async fn save(&self) -> anyhow::Result<()> {
+        if let Some(parent) = Path::new(Self::PATH).parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .context("failed to create build directory")?;
+        }
+
+        let source =
+            serde_json::to_string_pretty(self).context("failed to serialize fingerprint")?;
+
+        tokio::fs::write(Self::PATH, source)
+            .await
+            .context("failed to write fingerprint")
+    }
+}
+
 /// Modification times for inputs that are not part of the content tree.
 #[derive(Debug, Clone, Copy)]
 struct InputTimes {
@@ -339,10 +391,11 @@ struct Builder {
 #[derive(Clone)]
 struct BuilderInner {
     site: Site,
-    extra_env: HashMap<String, String>,
+    extra_env: BTreeMap<String, String>,
     minify_cfg: Option<minify_html::Cfg>,
     templates: Environment<'static>,
     inputs: InputTimes,
+    force_rebuild: bool,
     files: DirEntry,
     pages: Vec<Page>,
 }
@@ -365,10 +418,11 @@ impl Clone for Builder {
 impl Builder {
     fn new(
         site: Site,
-        extra_env: HashMap<String, String>,
+        extra_env: BTreeMap<String, String>,
         minify_cfg: Option<minify_html::Cfg>,
         templates: Environment<'static>,
         inputs: InputTimes,
+        force_rebuild: bool,
         files: DirEntry,
     ) -> Self {
         let pages = Vec::new();
@@ -378,6 +432,7 @@ impl Builder {
             minify_cfg,
             templates,
             inputs,
+            force_rebuild,
             files,
             pages,
         };
@@ -464,6 +519,10 @@ impl Builder {
         deps: &[Dep<'_>],
     ) -> bool {
         let output = output.as_ref();
+
+        if self.force_rebuild {
+            return true;
+        }
 
         let mut newest = None::<OffsetDateTime>;
 
@@ -702,9 +761,9 @@ async fn parse_markdown_page(
 /// If no `index.md` is found, then no `Page` is returned. Neither are raw HTML pages considered
 /// when processing RSS.
 ///
-/// If the cache of the parsed page (rendered markdown) as stored by `parse_page()` is not out of
-/// date, that cache is used instead. Otherwise, the `parse_page()` function is used to parse and
-/// render the Markdown.
+/// If the cache of the parsed page (rendered Markdown) as stored by `parse_page()` is not
+/// out-of-date, that cache is used instead. Otherwise, the `parse_page()` function is used to parse
+/// and render the Markdown.
 async fn process_dir(
     builder: Builder,
     target: RenderTarget,
@@ -748,7 +807,7 @@ async fn process_dir(
 
 /// Write HTML to the given location.
 ///
-/// This will first make sure that the parent director(ies) exist for the output path, and then will
+/// This will first make sure that the parent directories exist for the output path, and then will
 /// optionally minify the HTML before writing it to the output.
 async fn write_html(builder: &Builder, path: PathBuf, html: String) -> anyhow::Result<()> {
     let result = if let Some(ref cfg) = builder.minify_cfg {
@@ -770,7 +829,7 @@ async fn write_html(builder: &Builder, path: PathBuf, html: String) -> anyhow::R
     Ok(())
 }
 
-/// Render a page as HTML if it is out of date.
+/// Render a page as HTML if it is out-of-date.
 ///
 /// This function checks if the rendered HTML in the `output/` directory is out-of-date relative to
 /// the parsed page (for HTML render target), the section in which the page resides (useful for
@@ -927,7 +986,7 @@ async fn render_themes() -> anyhow::Result<()> {
     let themes = two_face::theme::extra();
 
     // The theme stylesheets are `@import`ed by `assets/css/syntax.css`, so they have to be
-    // written into `assets/css/themes` for postcss to resolve (and inline) them.
+    // written into `assets/css/themes` for PostCSS to resolve (and inline) them.
     let base = PathBuf::from("assets").join("css").join("themes");
 
     tokio::fs::create_dir_all(&base)
@@ -1202,11 +1261,17 @@ async fn main() -> anyhow::Result<()> {
     let extra_env = args.collect_env()?;
     let minify_cfg = args.get_minify_cfg();
 
-    let site_path = args.site.unwrap_or_else(|| PathBuf::from("site.yaml"));
+    let site_path = args
+        .site
+        .clone()
+        .unwrap_or_else(|| PathBuf::from("site.yaml"));
     tracing::info!(path = ?site_path, "loading site configuration");
     let site = Site::load(&site_path).context("failed to load site configuration")?;
 
-    let templates_path = args.templates.unwrap_or_else(|| PathBuf::from("templates"));
+    let templates_path = args
+        .templates
+        .clone()
+        .unwrap_or_else(|| PathBuf::from("templates"));
     tracing::info!(path = ?templates_path, "loading templates");
     let templates = load_templates(&templates_path).context("failed to load templates")?;
 
@@ -1218,7 +1283,23 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("failed to build input times")?;
 
-    let builder = Builder::new(site, extra_env, minify_cfg, templates, inputs, files);
+    let fingerprint = Fingerprint::new(&args, &site_path, &templates_path, &extra_env);
+    let old_fingerprint = Fingerprint::load().await;
+    let force_rebuild = old_fingerprint.as_ref() != Some(&fingerprint);
+
+    if force_rebuild {
+        tracing::info!("build options changed; rebuilding everything");
+    }
+
+    let builder = Builder::new(
+        site,
+        extra_env,
+        minify_cfg,
+        templates,
+        inputs,
+        force_rebuild,
+        files,
+    );
 
     let results = stream::iter(builder.files.iter().filter(|entry| entry.is_dir()))
         .map(|dir| {
@@ -1384,6 +1465,13 @@ async fn main() -> anyhow::Result<()> {
         )
         .await
         .with_context(|| format!("failed to render tags/{}/index.html", tag_name))?;
+    }
+
+    if force_rebuild {
+        fingerprint
+            .save()
+            .await
+            .context("failed to save build fingerprint")?;
     }
 
     Ok(())
