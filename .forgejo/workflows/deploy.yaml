@@ -39,6 +39,17 @@ jobs:
       - name: Install Node Dependencies
         run: pnpm install --yes
 
+      - name: Write site version
+        run: |
+          version="${FORGEJO_REF_NAME:-}"
+          if [[ "${version}" != v* ]]; then
+            version="$(git describe --tags --always)"
+          fi
+
+          echo "Writing site version ${version} to data/tag.json"
+          printf '{"tag":"%s"}\n' "${version}" > data/tag.json
+          cat data/tag.json
+
       - name: Build the site
         run: |
           cargo build --release
