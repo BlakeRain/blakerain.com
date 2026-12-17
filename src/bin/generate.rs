@@ -271,6 +271,67 @@ impl<'a> Iterator for DirEntryIter<'a> {
     }
 }
 
+/// Modification times for inputs that are not part of the content tree.
+#[derive(Debug, Clone, Copy)]
+struct InputTimes {
+    site: OffsetDateTime,
+    templates: OffsetDateTime,
+    data: OffsetDateTime,
+}
+
+impl InputTimes {
+    /// Get the latest times at which the content of the various paths has been modified.
+    pub async fn get(
+        site_path: impl AsRef<Path>,
+        templates_path: impl AsRef<Path>,
+    ) -> anyhow::Result<Self> {
+        let site_modified = tokio::fs::metadata(site_path)
+            .await
+            .context("failed to inspect site configuration")?
+            .modified()
+            .context("failed to get modified time of site configuration")?;
+
+        let templates_modified = DirEntry::collect(templates_path)
+            .await
+            .context("failed to collect templates")?
+            .last_modified();
+
+        let data_modified = DirEntry::collect("data")
+            .await
+            .context("failed to collect data files")?
+            .last_modified();
+
+        Ok(Self {
+            site: OffsetDateTime::from(site_modified),
+            templates: templates_modified,
+            data: data_modified,
+        })
+    }
+}
+
+/// A dependency that can cause an output to be rebuilt.
+#[derive(Debug, Clone, Copy)]
+enum Dep<'a> {
+    /// The source entry itself.
+    Source,
+    /// The directory containing the source entry.
+    ContainingDir,
+    /// The top-level section of the content tree the source entry belongs to.
+    Section,
+    /// The parsed representation of the source for the given render target.
+    Parsed(RenderTarget),
+    /// Every file in the content tree.
+    AllContent,
+    /// Every template.
+    Templates,
+    /// Every file in the `data` directory.
+    Data,
+    /// The site configuration file.
+    Site,
+    /// An arbitrary input file or directory.
+    Path(&'a Path),
+}
+
 struct Builder {
     inner: Arc<BuilderInner>,
 }
@@ -281,6 +342,7 @@ struct BuilderInner {
     extra_env: HashMap<String, String>,
     minify_cfg: Option<minify_html::Cfg>,
     templates: Environment<'static>,
+    inputs: InputTimes,
     files: DirEntry,
     pages: Vec<Page>,
 }
@@ -306,6 +368,7 @@ impl Builder {
         extra_env: HashMap<String, String>,
         minify_cfg: Option<minify_html::Cfg>,
         templates: Environment<'static>,
+        inputs: InputTimes,
         files: DirEntry,
     ) -> Self {
         let pages = Vec::new();
@@ -314,6 +377,7 @@ impl Builder {
             extra_env,
             minify_cfg,
             templates,
+            inputs,
             files,
             pages,
         };
@@ -326,6 +390,117 @@ impl Builder {
         self
     }
 
+    /// Find an entry in the content tree.
+    ///
+    /// Paths may either be relative to the root of the content tree (such as `Page::path`) or
+    /// include the root itself (such as `DirEntry::path`).
+    fn find_entry<P: AsRef<Path>>(&self, path: P) -> Option<(&DirEntry, &DirEntry)> {
+        let path = path.as_ref();
+        let path = path.strip_prefix(self.files.path()).unwrap_or(path);
+        self.files.find(path)
+    }
+
+    /// Find the top-level section of the content tree that an entry belongs to.
+    ///
+    /// For example, `content/blog/some-post/index.md` belongs to the `content/blog` section;
+    /// entries at the root of the content tree belong to the whole tree.
+    fn find_section(&self, source: &DirEntry) -> Option<&DirEntry> {
+        let path = source.path();
+        let path = path.strip_prefix(self.files.path()).unwrap_or(path);
+
+        let mut components = path.components();
+        let Component::Normal(first) = components.next()? else {
+            return None;
+        };
+
+        if components.next().is_none() {
+            return Some(&self.files);
+        }
+
+        self.files.find(Path::new(first)).map(|(_, entry)| entry)
+    }
+
+    /// Determine the most recent modification time of a dependency.
+    ///
+    /// Returning `None` indicates that the dependency could not be resolved, in which case the
+    /// output should be rebuilt.
+    async fn dependency_time(&self, source: &DirEntry, dep: Dep<'_>) -> Option<OffsetDateTime> {
+        match dep {
+            Dep::Source => Some(source.last_modified()),
+
+            Dep::ContainingDir => {
+                let (dir, _) = self.find_entry(source.path())?;
+                Some(dir.last_modified())
+            }
+
+            Dep::Section => Some(self.find_section(source)?.last_modified()),
+
+            Dep::Parsed(target) => {
+                let path = source.parsed_path(target);
+                let metadata = tokio::fs::metadata(path).await.ok()?;
+                Some(OffsetDateTime::from(metadata.modified().ok()?))
+            }
+
+            Dep::AllContent => Some(self.files.last_modified()),
+            Dep::Templates => Some(self.inputs.templates),
+            Dep::Data => Some(self.inputs.data),
+            Dep::Site => Some(self.inputs.site),
+
+            Dep::Path(path) => {
+                let entry = DirEntry::collect(path).await.ok()?;
+                Some(entry.last_modified())
+            }
+        }
+    }
+
+    /// Determine whether the file at `output` should be rebuilt from `source`.
+    ///
+    /// The output is rebuilt when it does not exist, when it cannot be inspected, when any of its
+    /// dependencies cannot be resolved, or when any dependency is more recent than the output.
+    async fn should_rebuild(
+        &self,
+        output: impl AsRef<Path>,
+        source: &DirEntry,
+        deps: &[Dep<'_>],
+    ) -> bool {
+        let output = output.as_ref();
+
+        let mut newest = None::<OffsetDateTime>;
+
+        for dep in deps {
+            let Some(modified) = self.dependency_time(source, *dep).await else {
+                tracing::debug!(?dep, "cannot determine dependency time; rebuilding");
+                return true;
+            };
+
+            newest = Some(newest.map_or(modified, |current| current.max(modified)));
+        }
+
+        let Some(newest) = newest else {
+            return !output.is_file();
+        };
+
+        let Ok(metadata) = tokio::fs::metadata(output).await else {
+            return true;
+        };
+
+        let Ok(modified) = metadata.modified() else {
+            return true;
+        };
+
+        if OffsetDateTime::from(modified) < newest {
+            tracing::debug!(
+                path = %output.display(),
+                "output is older than its dependencies; rebuilding"
+            );
+
+            return true;
+        }
+
+        false
+    }
+
+    /// Build the context for a render operation.
     fn render_context(
         &self,
         page: &Page,
@@ -347,6 +522,11 @@ impl Builder {
         }
     }
 
+    /// Render a page using the specified template.
+    ///
+    /// This takes the page to render, along with the render target and the template to render.
+    /// Additional context for injection into the global `context` can be specified, and is passed
+    /// onto `Builder::render_context()`.
     async fn render(
         &self,
         page: &Page,
@@ -372,6 +552,11 @@ impl Builder {
         .context("failed to join on task")?
     }
 
+    /// Render a page using a template built from source.
+    ///
+    /// This takes the page to render, along with the render target and the source of the template
+    /// to render. Additional context for injection into the global `context` can be specified, and
+    /// is passed onto `Builder::render_context()`.
     async fn render_from(
         &self,
         page: &Page,
@@ -434,6 +619,14 @@ async fn parse_html_page(target: RenderTarget, entry: &DirEntry) -> anyhow::Resu
     Ok(page)
 }
 
+/// Parse a Markdown page (which is most of the pages in this site) and return a `Page`.
+///
+/// This function also stores the cache of the `Page` structure in the `build/` directory, where the
+/// name of the file corresponds to the chosen `RenderTarget`. For example, HTML rendering writes to
+/// `page.html.json`, whereas RSS rendering stores in `page.rss.json`.
+///
+/// The page itself is first rendered as a Minijinja template, with an empty `Page` containing only
+/// the basic information. The output of this is then parsed as Markdown and then rendered to HTML.
 async fn parse_markdown_page(
     builder: Builder,
     target: RenderTarget,
@@ -504,12 +697,14 @@ async fn parse_markdown_page(
     Ok(page)
 }
 
-async fn is_path_older<P: AsRef<Path>>(path: P, time: OffsetDateTime) -> std::io::Result<bool> {
-    let metadata = tokio::fs::metadata(path).await?;
-    let modified = metadata.modified()?;
-    Ok(OffsetDateTime::from(modified) < time)
-}
-
+/// Process the `index.md` in the given directory, returning a `Page`.
+///
+/// If no `index.md` is found, then no `Page` is returned. Neither are raw HTML pages considered
+/// when processing RSS.
+///
+/// If the cache of the parsed page (rendered markdown) as stored by `parse_page()` is not out of
+/// date, that cache is used instead. Otherwise, the `parse_page()` function is used to parse and
+/// render the Markdown.
 async fn process_dir(
     builder: Builder,
     target: RenderTarget,
@@ -526,11 +721,21 @@ async fn process_dir(
     }
 
     let parsed = index.parsed_path(target);
-    let parsed = if !parsed.is_file()
-        || is_path_older(&parsed, index.last_modified())
-            .await
-            .is_ok_and(|result| result)
-    {
+
+    // Raw HTML pages are not rendered as templates, so they only depend on the source file.
+    let deps: &[Dep<'_>] = if index.is_html() {
+        &[Dep::Source]
+    } else {
+        &[
+            Dep::Source,
+            Dep::ContainingDir,
+            Dep::Templates,
+            Dep::Data,
+            Dep::Site,
+        ]
+    };
+
+    let parsed = if builder.should_rebuild(&parsed, index, deps).await {
         parse_page(builder.clone(), target, index)
             .await
             .context("failed to parse page")?
@@ -541,43 +746,58 @@ async fn process_dir(
     Ok(Some(parsed))
 }
 
-async fn write_html(
-    builder: &Builder,
-    rendered_path: PathBuf,
-    rendered: String,
-) -> anyhow::Result<()> {
+/// Write HTML to the given location.
+///
+/// This will first make sure that the parent director(ies) exist for the output path, and then will
+/// optionally minify the HTML before writing it to the output.
+async fn write_html(builder: &Builder, path: PathBuf, html: String) -> anyhow::Result<()> {
     let result = if let Some(ref cfg) = builder.minify_cfg {
-        minify_html::minify(rendered.as_bytes(), cfg)
+        minify_html::minify(html.as_bytes(), cfg)
     } else {
-        rendered.as_bytes().to_vec()
+        html.as_bytes().to_vec()
     };
 
-    if let Some(parent) = rendered_path.parent() {
-        tokio::fs::create_dir_all(parent).await.with_context(|| {
-            format!(
-                "failed to create parent directory: {}",
-                rendered_path.display()
-            )
-        })?;
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .with_context(|| format!("failed to create parent directory: {}", path.display()))?;
     }
 
-    tokio::fs::write(rendered_path, result)
+    tokio::fs::write(path, result)
         .await
         .context("failed to write rendered HTML")?;
 
     Ok(())
 }
 
+/// Render a page as HTML if it is out of date.
+///
+/// This function checks if the rendered HTML in the `output/` directory is out-of-date relative to
+/// the parsed page (for HTML render target), the section in which the page resides (useful for
+/// related articles), the templates, data, and site configuration.
+///
+/// If the HTML is out-of-date, a new HTML file is rendered using the inferred template for the page
+/// (e.g. `blog/page.html`).
 async fn render_page(builder: Builder, page: &Page) -> anyhow::Result<()> {
-    let Some((dir, _)) = builder.files.find(&page.path) else {
+    let Some((_, entry)) = builder.find_entry(&page.path) else {
         anyhow::bail!("cannot find entry for page {:?}", page.path);
     };
 
     let rendered_path = PathBuf::from("output").join(page.path.with_extension("html"));
-    if rendered_path.is_file()
-        && !is_path_older(&rendered_path, dir.last_modified())
-            .await
-            .is_ok_and(|result| result)
+
+    if !builder
+        .should_rebuild(
+            &rendered_path,
+            entry,
+            &[
+                Dep::Parsed(RenderTarget::Html),
+                Dep::Section,
+                Dep::Templates,
+                Dep::Data,
+                Dep::Site,
+            ],
+        )
+        .await
     {
         return Ok(());
     }
@@ -606,8 +826,17 @@ async fn process_special<S: Into<String>>(
     target: PathBuf,
     template: S,
     context: minijinja::Value,
+    deps: &[Dep<'_>],
 ) -> anyhow::Result<()> {
     let rendered_path = PathBuf::from("output").join(&target);
+
+    if !builder
+        .should_rebuild(&rendered_path, &builder.files, deps)
+        .await
+    {
+        return Ok(());
+    }
+
     let result = builder
         .render(
             &Page::special(target),
@@ -645,10 +874,9 @@ async fn render_pagination(
         return Ok(());
     }
 
-    let last_modified = builder
-        .files
-        .find(&base)
-        .map(|(_, dir)| dir.last_modified());
+    let Some((_, entry)) = builder.find_entry(&index.path) else {
+        anyhow::bail!("cannot find entry for paginated page {:?}", index.path);
+    };
 
     for page_number in 2..=total_pages {
         let output = PathBuf::from("output")
@@ -657,11 +885,19 @@ async fn render_pagination(
             .join(page_number.to_string())
             .join("index.html");
 
-        if let Some(last_modified) = last_modified
-            && output.is_file()
-            && !is_path_older(&output, last_modified)
-                .await
-                .is_ok_and(|older| older)
+        if !builder
+            .should_rebuild(
+                &output,
+                entry,
+                &[
+                    Dep::Parsed(RenderTarget::Html),
+                    Dep::Section,
+                    Dep::Templates,
+                    Dep::Data,
+                    Dep::Site,
+                ],
+            )
+            .await
         {
             continue;
         }
@@ -735,13 +971,13 @@ async fn render_themes() -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn copy_static_files() -> anyhow::Result<()> {
+async fn copy_static_files(builder: &Builder) -> anyhow::Result<()> {
     let static_files = DirEntry::collect("static")
         .await
         .context("failed to collect static files")?;
 
     for static_file in static_files.iter() {
-        let DirEntry::File { path, metadata, .. } = static_file else {
+        let DirEntry::File { path, .. } = static_file else {
             continue;
         };
 
@@ -751,37 +987,58 @@ async fn copy_static_files() -> anyhow::Result<()> {
                     format!("failed to strip 'static/' prefix from {:?}", path)
                 })?);
 
-        if !target_path.is_file()
-            || is_path_older(&target_path, metadata.modified)
-                .await
-                .is_ok_and(|result| result)
+        if !builder
+            .should_rebuild(&target_path, static_file, &[Dep::Source])
+            .await
         {
-            if let Some(parent) = target_path.parent() {
-                tokio::fs::create_dir_all(parent)
-                    .await
-                    .context("failed to create parent directory")?;
-            }
-
-            tracing::info!(
-                path = %path.display(),
-                "copying static file"
-            );
-
-            tokio::fs::copy(path, target_path)
-                .await
-                .context("failed to copy static file")?;
+            continue;
         }
+
+        if let Some(parent) = target_path.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .context("failed to create parent directory")?;
+        }
+
+        tracing::info!(
+            path = %path.display(),
+            "copying static file"
+        );
+
+        tokio::fs::copy(path, target_path)
+            .await
+            .context("failed to copy static file")?;
     }
 
     Ok(())
 }
 
-async fn render_css() -> anyhow::Result<()> {
+async fn render_css(builder: &Builder) -> anyhow::Result<()> {
     let base = PathBuf::from("output").join("css");
+    let output = base.join("main.css");
+
+    if !builder
+        .should_rebuild(
+            &output,
+            &builder.files,
+            &[
+                Dep::Path(Path::new("assets/css")),
+                Dep::Path(Path::new("postcss.config.js")),
+            ],
+        )
+        .await
+    {
+        return Ok(());
+    }
 
     tokio::fs::create_dir_all(&base)
         .await
         .context("failed to create CSS directory")?;
+
+    let previous = tokio::fs::metadata(&output)
+        .await
+        .ok()
+        .and_then(|metadata| metadata.modified().ok());
 
     let status = tokio::process::Command::new("pnpm")
         .arg("postcss")
@@ -796,16 +1053,34 @@ async fn render_css() -> anyhow::Result<()> {
         anyhow::bail!("failed to run pnpm postcss");
     }
 
+    // `postcss-cli` does not write the output file if its contents are unchanged, which would
+    // leave the output older than its inputs and cause us to rebuild the CSS on every run. In
+    // that case, rewrite the file to refresh its modification time.
+    let current = tokio::fs::metadata(&output)
+        .await
+        .ok()
+        .and_then(|metadata| metadata.modified().ok());
+
+    if current == previous && current.is_some() {
+        let css = tokio::fs::read(&output)
+            .await
+            .context("failed to read generated CSS")?;
+
+        tokio::fs::write(&output, css)
+            .await
+            .context("failed to refresh generated CSS")?;
+    }
+
     Ok(())
 }
 
-async fn render_js(minify: bool) -> anyhow::Result<()> {
+async fn render_js(builder: &Builder, minify: bool) -> anyhow::Result<()> {
     let js = DirEntry::collect("assets/js")
         .await
         .context("failed to collect JavaScript files")?;
 
     for js in js.iter() {
-        let DirEntry::File { path, metadata, .. } = js else {
+        let DirEntry::File { path, .. } = js else {
             continue;
         };
 
@@ -815,45 +1090,46 @@ async fn render_js(minify: bool) -> anyhow::Result<()> {
                     format!("failed to strip 'assets/' prefix from {:?}", path)
                 })?);
 
-        if !target_path.is_file()
-            || is_path_older(&target_path, metadata.modified)
-                .await
-                .is_ok_and(|result| result)
+        if !builder
+            .should_rebuild(&target_path, js, &[Dep::Source])
+            .await
         {
-            if let Some(parent) = target_path.parent() {
-                tokio::fs::create_dir_all(parent)
-                    .await
-                    .context("failed to create parent directory")?;
+            continue;
+        }
+
+        if let Some(parent) = target_path.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .context("failed to create parent directory")?;
+        }
+
+        if minify {
+            tracing::info!(
+                path = %path.display(),
+                "minifying JavaScript file"
+            );
+
+            let status = tokio::process::Command::new("pnpm")
+                .arg("terser")
+                .arg(js.path())
+                .arg("-o")
+                .arg(target_path)
+                .status()
+                .await
+                .context("failed to run pnpm postcss")?;
+
+            if !status.success() {
+                anyhow::bail!("failed to run pnpm postcss");
             }
+        } else {
+            tracing::info!(
+                path = %path.display(),
+                "copying JavaScript file"
+            );
 
-            if minify {
-                tracing::info!(
-                    path = %path.display(),
-                    "minifying JavaScript file"
-                );
-
-                let status = tokio::process::Command::new("pnpm")
-                    .arg("terser")
-                    .arg(js.path())
-                    .arg("-o")
-                    .arg(target_path)
-                    .status()
-                    .await
-                    .context("failed to run pnpm postcss")?;
-
-                if !status.success() {
-                    anyhow::bail!("failed to run pnpm postcss");
-                }
-            } else {
-                tracing::info!(
-                    path = %path.display(),
-                    "copying JavaScript file"
-                );
-
-                tokio::fs::copy(path, target_path)
-                    .await
-                    .context("failed to copy static file")?;
-            }
+            tokio::fs::copy(path, target_path)
+                .await
+                .context("failed to copy static file")?;
         }
     }
 
@@ -862,13 +1138,13 @@ async fn render_js(minify: bool) -> anyhow::Result<()> {
 
 /// Copy the tool scripts (`content/tools/**/*.js`) verbatim into `output/tools`, where they are
 /// loaded by the browser as ES modules.
-async fn copy_tool_scripts() -> anyhow::Result<()> {
+async fn copy_tool_scripts(builder: &Builder) -> anyhow::Result<()> {
     let scripts = DirEntry::collect("content/tools")
         .await
         .context("failed to collect tool scripts")?;
 
     for script in scripts.iter() {
-        let DirEntry::File { path, metadata, .. } = script else {
+        let DirEntry::File { path, .. } = script else {
             continue;
         };
 
@@ -881,26 +1157,27 @@ async fn copy_tool_scripts() -> anyhow::Result<()> {
                 .with_context(|| format!("failed to strip 'content/' prefix from {:?}", path))?,
         );
 
-        if !target_path.is_file()
-            || is_path_older(&target_path, metadata.modified)
-                .await
-                .is_ok_and(|result| result)
+        if !builder
+            .should_rebuild(&target_path, script, &[Dep::Source])
+            .await
         {
-            if let Some(parent) = target_path.parent() {
-                tokio::fs::create_dir_all(parent)
-                    .await
-                    .context("failed to create parent directory")?;
-            }
-
-            tracing::info!(
-                path = %path.display(),
-                "copying tool script"
-            );
-
-            tokio::fs::copy(path, target_path)
-                .await
-                .context("failed to copy tool script")?;
+            continue;
         }
+
+        if let Some(parent) = target_path.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .context("failed to create parent directory")?;
+        }
+
+        tracing::info!(
+            path = %path.display(),
+            "copying tool script"
+        );
+
+        tokio::fs::copy(path, target_path)
+            .await
+            .context("failed to copy tool script")?;
     }
 
     Ok(())
@@ -925,19 +1202,23 @@ async fn main() -> anyhow::Result<()> {
     let extra_env = args.collect_env()?;
     let minify_cfg = args.get_minify_cfg();
 
-    let site = args.site.unwrap_or_else(|| PathBuf::from("site.yaml"));
-    tracing::info!(path = ?site, "loading site configuration");
-    let site = Site::load(site).context("failed to load site configuration")?;
+    let site_path = args.site.unwrap_or_else(|| PathBuf::from("site.yaml"));
+    tracing::info!(path = ?site_path, "loading site configuration");
+    let site = Site::load(&site_path).context("failed to load site configuration")?;
 
-    let templates = args.templates.unwrap_or_else(|| PathBuf::from("templates"));
-    tracing::info!(path = ?templates, "loading templates");
-    let templates = load_templates(templates).context("failed to load templates")?;
+    let templates_path = args.templates.unwrap_or_else(|| PathBuf::from("templates"));
+    tracing::info!(path = ?templates_path, "loading templates");
+    let templates = load_templates(&templates_path).context("failed to load templates")?;
 
     let files = DirEntry::collect("content")
         .await
         .context("failed to collect content")?;
 
-    let builder = Builder::new(site, extra_env, minify_cfg, templates, files);
+    let inputs = InputTimes::get(&site_path, &templates_path)
+        .await
+        .context("failed to build input times")?;
+
+    let builder = Builder::new(site, extra_env, minify_cfg, templates, inputs, files);
 
     let results = stream::iter(builder.files.iter().filter(|entry| entry.is_dir()))
         .map(|dir| {
@@ -1007,7 +1288,7 @@ async fn main() -> anyhow::Result<()> {
             .with_context(|| format!("failed to render pagination for {:?}", page.path))?;
     }
 
-    copy_static_files()
+    copy_static_files(&builder)
         .await
         .context("failed to copy static files")?;
 
@@ -1015,13 +1296,15 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("failed to render syntax highlighting themes")?;
 
-    render_css().await.context("failed to render site CSS")?;
+    render_css(&builder)
+        .await
+        .context("failed to render site CSS")?;
 
-    render_js(args.minify)
+    render_js(&builder, args.minify)
         .await
         .context("failed to render site JS")?;
 
-    copy_tool_scripts()
+    copy_tool_scripts(&builder)
         .await
         .context("failed to copy tool scripts")?;
 
@@ -1031,6 +1314,7 @@ async fn main() -> anyhow::Result<()> {
         PathBuf::from("404.html"),
         "404.html",
         minijinja::context! { noindex => true },
+        &[Dep::Templates, Dep::Data, Dep::Site],
     )
     .await
     .context("failed to render 404 page")?;
@@ -1041,6 +1325,7 @@ async fn main() -> anyhow::Result<()> {
         PathBuf::from("sitemap.xml"),
         "sitemap.xml",
         minijinja::context! {},
+        &[Dep::AllContent, Dep::Templates, Dep::Data, Dep::Site],
     )
     .await
     .context("failed to render sitemap.xml")?;
@@ -1051,6 +1336,7 @@ async fn main() -> anyhow::Result<()> {
         PathBuf::from("blog/index.xml"),
         "rss.xml",
         minijinja::context! { target => "blog" },
+        &[Dep::AllContent, Dep::Templates, Dep::Data, Dep::Site],
     )
     .await
     .context("failed to render blog/index.xml")?;
@@ -1061,6 +1347,7 @@ async fn main() -> anyhow::Result<()> {
         PathBuf::from("index.xml"),
         "rss.xml",
         minijinja::context! {},
+        &[Dep::AllContent, Dep::Templates, Dep::Data, Dep::Site],
     )
     .await
     .context("failed to render index.xml")?;
@@ -1079,6 +1366,7 @@ async fn main() -> anyhow::Result<()> {
         minijinja::context! {
             ..Serde(&tags)
         },
+        &[Dep::AllContent, Dep::Templates, Dep::Data, Dep::Site],
     )
     .await
     .context("failed to render tags/index.html")?;
@@ -1092,6 +1380,7 @@ async fn main() -> anyhow::Result<()> {
             minijinja::context! {
                 tag => tag_name
             },
+            &[Dep::AllContent, Dep::Templates, Dep::Data, Dep::Site],
         )
         .await
         .with_context(|| format!("failed to render tags/{}/index.html", tag_name))?;
