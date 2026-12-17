@@ -31,10 +31,6 @@ struct Args {
     #[arg(long, env)]
     pub ansi: Option<bool>,
 
-    /// Override the base URL from the site configuration
-    #[arg(long, env)]
-    pub base_url: Option<String>,
-
     /// The path to the site configuration file
     #[arg(long, env)]
     pub site: Option<PathBuf>,
@@ -442,7 +438,7 @@ impl Builder {
             .await
             .context("failed to build input times")?;
 
-        let fingerprint = Fingerprint::new(&args, &site_path, &templates_path, &extra_env);
+        let fingerprint = Fingerprint::new(args, &site_path, &templates_path, &extra_env);
         let old_fingerprint = Fingerprint::load().await;
         let force_rebuild = old_fingerprint.as_ref() != Some(&fingerprint);
 
