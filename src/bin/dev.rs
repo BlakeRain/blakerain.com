@@ -62,16 +62,16 @@ impl WatchConfig {
             return false;
         };
 
-        if self.directories.iter().any(|dir| path.starts_with(dir)) {
-            return true;
-        }
-
         if self
             .exclude_directories
             .iter()
             .any(|dir| path.starts_with(dir))
         {
             return false;
+        }
+
+        if self.directories.iter().any(|dir| path.starts_with(dir)) {
+            return true;
         }
 
         self.files.contains(&path)
