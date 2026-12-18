@@ -8,49 +8,12 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use crate::{
-    parse::load_frontmatter_and_source,
-    render::{Outline, Rendered},
+    parsing::load_frontmatter_and_source,
+    render::{Outline, RenderTarget, Rendered},
 };
 
 /// Estimated reading speed used to compute a page's reading time.
 const WORDS_PER_MINUTE: usize = 200;
-
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RenderTarget {
-    #[default]
-    Html,
-    Rss,
-}
-
-impl RenderTarget {
-    pub fn to_path_component(self) -> &'static str {
-        match self {
-            Self::Html => "html",
-            Self::Rss => "rss",
-        }
-    }
-
-    pub fn to_file_extension(self) -> &'static str {
-        match self {
-            Self::Html => "html",
-            Self::Rss => "xml",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Site {
-    pub title: String,
-    pub base_url: String,
-}
-
-impl Site {
-    pub fn load<P: AsRef<Path>>(path: P) -> anyhow::Result<Self> {
-        let value = crate::parsing::yaml::load_yaml(path)?;
-        serde_json::from_value(value).context("failed to parse site configuration")
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Page {

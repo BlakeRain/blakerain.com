@@ -7,8 +7,9 @@ use minijinja::{
 };
 
 use crate::{
+    page::Page,
     parsing::{toml::parse_toml, yaml::parse_yaml},
-    types::{Page, RenderTarget},
+    render::RenderTarget,
 };
 
 pub fn load_data(path: &str) -> Result<Value, Error> {

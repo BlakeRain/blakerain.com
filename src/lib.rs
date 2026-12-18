@@ -1,15 +1,9 @@
-pub mod config;
 pub mod images;
-pub mod parse;
+pub mod page;
+pub mod parsing;
 pub mod pikchr;
 pub mod render;
+pub mod site;
 pub mod syntax;
 pub mod templates;
 pub mod tracing;
-pub mod types;
-
-pub mod parsing {
-    pub mod frontmatter;
-    pub mod toml;
-    pub mod yaml;
-}
