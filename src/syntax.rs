@@ -19,6 +19,15 @@ static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(|| {
         .expect("failed to load Caddyfile syntax"),
     );
 
+    builder.add(
+        SyntaxDefinition::load_from_str(
+            include_str!("../syntaxes/systemd.sublime-syntax"),
+            true,
+            None,
+        )
+        .expect("failed to load Systemd syntax"),
+    );
+
     builder.build()
 });
 
