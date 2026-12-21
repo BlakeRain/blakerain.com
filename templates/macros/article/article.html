@@ -46,7 +46,7 @@
   {% if options.meta is not boolean or options.meta %}
     <div class="content mx-auto meta">
       <div class="meta-details">
-        <div class="dt-published">{{ page.frontmatter.date | date(format="[day] [month repr:short] [year]") }}</div>
+        {% if page.frontmatter.date %}<div class="dt-published">{{ page.frontmatter.date | date(format="[day] [month repr:short] [year]") }}</div>{% endif %}
         <div class="separator">&#8226;</div>
         <div>{{ page.reading_time }} min read</div>
         <div class="meta-break"></div>
