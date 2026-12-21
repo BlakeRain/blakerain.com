@@ -17,6 +17,9 @@ tags:
   bash:
     name: Bash
     description: A Unix shell.
+  borg:
+    name: Borg
+    description: A deduplicating archiver with compression and authenticated encryption.
   bunny:
     name: Bunny
     description: A European CDN.
