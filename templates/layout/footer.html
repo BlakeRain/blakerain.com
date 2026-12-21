@@ -1,4 +1,5 @@
 {% from "macros/social-links.html" import social_links %}
+{{ env | tojson }}
 <footer class="site-footer">
   <div class="content mx-auto">
     <div class="left">
@@ -30,7 +31,7 @@
       {% include "layout/badges/pixel-area.html" %}
     </div>
   </div>
-  {%- if env.profile == "debug" %}
+  {%- if env.profile == "debug" or env.reloader == "true" %}
     <div class="site-footer-breakpoints">
       <div class="sm">sm</div>
       <div class="md">md</div>
