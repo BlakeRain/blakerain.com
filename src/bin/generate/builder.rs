@@ -293,6 +293,7 @@ impl Builder {
     ) -> anyhow::Result<String> {
         let builder = self.clone();
         let context = builder.render_context(page, target, context);
+        let path = page.path.clone();
 
         tokio::task::spawn_blocking(move || {
             let template = builder
@@ -301,6 +302,13 @@ impl Builder {
                 .context("cannot find page template")?;
             let result = template
                 .render(context)
+                .inspect_err(|err| {
+                    tracing::error!(
+                        path = %path.display(),
+                        error = ?err,
+                        "failed to render page template"
+                    );
+                })
                 .context("failed to render page template")?;
 
             Ok(result)
@@ -323,15 +331,30 @@ impl Builder {
     ) -> anyhow::Result<String> {
         let builder = self.clone();
         let context = builder.render_context(page, target, minijinja::context! {});
+        let path = page.path.clone();
 
         tokio::task::spawn_blocking(move || {
             let template = builder
                 .templates
                 .template_from_named_str(&name, &source)
+                .inspect_err(|err| {
+                    tracing::error!(
+                        path = %path.display(),
+                        error = ?err,
+                        "failed to parse page as template"
+                    );
+                })
                 .context("failed to create page template")?;
 
             let result = template
                 .render(context)
+                .inspect_err(|err| {
+                    tracing::error!(
+                        path = %path.display(),
+                        error = ?err,
+                        "failed to render page template"
+                    );
+                })
                 .context("failed to render page template")?;
 
             Ok(result)
