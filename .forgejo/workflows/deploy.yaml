@@ -51,6 +51,8 @@ jobs:
           cat data/tag.json
 
       - name: Build the site
+        env:
+          RUST_LOG: debug
         run: |
           cargo build --release
           ./target/release/generate --minify
