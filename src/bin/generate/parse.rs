@@ -138,7 +138,7 @@ async fn process_dir(
     entry: &DirEntry,
 ) -> anyhow::Result<Option<Page>> {
     let Some(index) = entry.get_page() else {
-        tracing::info!("directory has no page ('index.md' or 'index.html'); skipping");
+        tracing::debug!("directory has no page ('index.md' or 'index.html'); skipping");
         return Ok(None);
     };
 
@@ -167,6 +167,11 @@ async fn process_dir(
             .await
             .context("failed to parse page")?
     } else {
+        tracing::debug!(
+            cache = %parsed.display(),
+            "using cached page"
+        );
+
         Page::read(parsed).context("failed to read page")?
     };
 

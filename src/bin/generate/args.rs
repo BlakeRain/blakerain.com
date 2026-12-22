@@ -42,6 +42,8 @@ impl Args {
             extra_env.insert(key.to_string(), value.to_string());
         }
 
+        tracing::debug!("collected {} environment variables", extra_env.len());
+
         Ok(extra_env)
     }
 

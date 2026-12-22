@@ -35,28 +35,36 @@ impl DirEntry {
     /// Recursively collect the contents of the directory
     pub async fn collect<P: AsRef<Path>>(path: P) -> anyhow::Result<DirEntry> {
         let path = path.as_ref().to_path_buf();
-        let metadata = path.metadata().context("failed to retrieve metadata")?;
-        let metadata = PageMetadata::try_from(metadata).context("failed to process metadata")?;
+        tracing::debug!(path = %path.display(), "collecting directory entry");
+
+        let metadata = path
+            .metadata()
+            .with_context(|| format!("failed to retrieve metadata of {:?}", path))?;
+        let metadata = PageMetadata::try_from(metadata)
+            .with_context(|| format!("failed to process metadata of {:?}", path))?;
 
         if metadata.file_type == FileType::File {
             if path.file_name().is_some_and(|name| name == "index.md") {
+                tracing::debug!(path = %path.display(), "found 'index.md' index file");
                 Ok(DirEntry::Index { path, metadata })
             } else if path.file_name().is_some_and(|name| name == "index.html") {
+                tracing::debug!(path = %path.display(), "found 'index.html' index file");
                 Ok(DirEntry::Html { path, metadata })
             } else {
+                tracing::debug!(path = %path.display(), "found file");
                 Ok(DirEntry::File { path, metadata })
             }
         } else {
             let mut read_dir = tokio::fs::read_dir(&path)
                 .await
-                .context("failed to read directory")?;
+                .with_context(|| format!("failed to read directory: {:?}", path))?;
 
             let mut entries = Vec::new();
 
             while let Some(entry) = read_dir
                 .next_entry()
                 .await
-                .context("failed to read directory entry")?
+                .with_context(|| format!("failed to read directory entry of {:?}", path))?
             {
                 let entry = Box::pin(DirEntry::collect(entry.path())).await?;
                 entries.push(entry);

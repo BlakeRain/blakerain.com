@@ -48,8 +48,28 @@ impl Fingerprint {
 
     /// Load the fingerprint from the previous build, if there was one.
     pub(crate) async fn load() -> Option<Self> {
-        let source = tokio::fs::read_to_string(Self::PATH).await.ok()?;
-        serde_json::from_str(&source).ok()
+        tracing::info!(path = ?Self::PATH, "loading fingerprint");
+
+        let source = tokio::fs::read_to_string(Self::PATH)
+            .await
+            .inspect_err(|err| {
+                tracing::warn!(
+                    error = %err,
+                    path = ?Self::PATH,
+                    "failed to read fingerprint"
+                );
+            })
+            .ok()?;
+
+        serde_json::from_str(&source)
+            .inspect_err(|err| {
+                tracing::warn!(
+                    error = %err,
+                    path = ?Self::PATH,
+                    "failed to parse fingerprint as JSON"
+                );
+            })
+            .ok()
     }
 
     /// Persist the fingerprint for the next build.
@@ -57,14 +77,37 @@ impl Fingerprint {
         if let Some(parent) = Path::new(Self::PATH).parent() {
             tokio::fs::create_dir_all(parent)
                 .await
+                .inspect_err(|err| {
+                    tracing::error!(
+                        path = ?Self::PATH,
+                        parent = ?parent,
+                        error = %err,
+                        "failed to create parent directory for metadata"
+                    );
+                })
                 .context("failed to create build directory")?;
         }
 
-        let source =
-            serde_json::to_string_pretty(self).context("failed to serialize fingerprint")?;
+        let source = serde_json::to_string_pretty(self)
+            .inspect_err(|err| {
+                tracing::error!(
+                    error = ?err,
+                    "failed to serialize fingerprint as JSON"
+                );
+            })
+            .context("failed to serialize fingerprint")?;
+
+        tracing::debug!(path = ?Self::PATH, "writing fingerprint");
 
         tokio::fs::write(Self::PATH, source)
             .await
+            .inspect_err(|err| {
+                tracing::error!(
+                    path = ?Self::PATH,
+                    error = %err,
+                    "failed to write fingerprint"
+                );
+            })
             .context("failed to write fingerprint")
     }
 }
@@ -87,20 +130,27 @@ impl InputTimes {
             .await
             .context("failed to inspect site configuration")?
             .modified()
+            .map(OffsetDateTime::from)
             .context("failed to get modified time of site configuration")?;
+
+        tracing::debug!("site last modified: {:?}", site_modified);
 
         let templates_modified = DirEntry::collect(templates_path)
             .await
             .context("failed to collect templates")?
             .last_modified();
 
+        tracing::debug!("templates last modified: {:?}", templates_modified);
+
         let data_modified = DirEntry::collect("data")
             .await
             .context("failed to collect data files")?
             .last_modified();
 
+        tracing::debug!("data last modified: {:?}", data_modified);
+
         Ok(Self {
-            site: OffsetDateTime::from(site_modified),
+            site: site_modified,
             templates: templates_modified,
             data: data_modified,
         })

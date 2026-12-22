@@ -59,6 +59,11 @@ async fn render_page(builder: Builder, page: &Page) -> anyhow::Result<()> {
         )
         .await
     {
+        tracing::debug!(
+            output = %rendered_path.display(),
+            "skipping already rendered output"
+        );
+
         return Ok(());
     }
 

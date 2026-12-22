@@ -58,16 +58,17 @@ impl Builder {
             .site
             .clone()
             .unwrap_or_else(|| PathBuf::from("site.yaml"));
-        tracing::info!(path = ?site_path, "loading site configuration");
+        tracing::debug!(path = ?site_path, "loading site configuration");
         let site = Site::load(&site_path).context("failed to load site configuration")?;
 
         let templates_path = args
             .templates
             .clone()
             .unwrap_or_else(|| PathBuf::from("templates"));
-        tracing::info!(path = ?templates_path, "loading templates");
+        tracing::debug!(path = ?templates_path, "loading templates");
         let templates = load_templates(&templates_path).context("failed to load templates")?;
 
+        tracing::debug!("building input times");
         let inputs = InputTimes::get(&site_path, &templates_path)
             .await
             .context("failed to build input times")?;
@@ -118,6 +119,11 @@ impl Builder {
     pub(crate) fn find_template(&self, page: &Page) -> anyhow::Result<PathBuf> {
         if let Some(value) = page.frontmatter.get("template") {
             let Some(value) = value.as_str() else {
+                tracing::error!(
+                    path = %page.path.display(),
+                    "'template' field of frontmatter was not a string"
+                );
+
                 anyhow::bail!("'template' in frontmatter was not a string");
             };
 
@@ -219,6 +225,11 @@ impl Builder {
         let output = output.as_ref();
 
         if self.force_rebuild {
+            tracing::debug!(
+                output = %output.display(),
+                "rebuilding because 'force_rebuild' is set"
+            );
+
             return true;
         }
 
@@ -226,7 +237,12 @@ impl Builder {
 
         for dep in deps {
             let Some(modified) = self.dependency_time(source, *dep).await else {
-                tracing::debug!(?dep, "cannot determine dependency time; rebuilding");
+                tracing::debug!(
+                    output = %output.display(),
+                    ?dep,
+                    "cannot determine dependency time; rebuilding"
+                );
+
                 return true;
             };
 
@@ -234,14 +250,33 @@ impl Builder {
         }
 
         let Some(newest) = newest else {
-            return !output.is_file();
+            if !output.is_file() {
+                tracing::debug!(
+                    output = %output.display(),
+                    "rebuilding because output is not a file"
+                );
+
+                return true;
+            }
+
+            return false;
         };
 
         let Ok(metadata) = tokio::fs::metadata(output).await else {
+            tracing::debug!(
+                output = %output.display(),
+                "rebuilding because output metadata is unavailable"
+            );
+
             return true;
         };
 
         let Ok(modified) = metadata.modified() else {
+            tracing::debug!(
+                output = %output.display(),
+                "rebuilding because output modified time is invalid"
+            );
+
             return true;
         };
 
